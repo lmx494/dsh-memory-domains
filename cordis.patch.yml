@@ -1,0 +1,11 @@
+# dsh-memory-book bundle patch — 插入 Host 插件行（含前端 client 半区）。
+- insert:
+    - id: memory-book
+      name: '@local/dsh-memory-book'
+      config:
+        enabled: true
+        baseUrl: 'http://127.0.0.1:8326/v1'
+        apiKeyFile: 'C:/Users/lmxzsa/.dsh/openai-gateway/api-key'
+        reviewModel: 'qodercn/q37fmodel'     # 整理记忆用的模型（建议reasoner档）
+        reviewTimeoutMs: 180000
+        # memoryDir / sessionsDir 留空走默认：~/.dsh/memory-book 与 ~/.dsh/sessions
