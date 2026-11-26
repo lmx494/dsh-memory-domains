@@ -56,6 +56,16 @@ session-meta.json         会话标题/消息数缓存（后台预热，落盘�
 
 ## 安装
 
+**方式一：dshmarket / dsh plugin（推荐）**
+
+```cmd
+dsh plugin --profile desktop add github:<owner>/dsh-memory-book
+```
+
+或在 App 的 Settings → Plugins 里通过市场安装。仓库需为 public。
+
+**方式二：link 本地开发**
+
 DSH profile 的 `package.json` 加依赖并列入 `dsh.profile.bundles`：
 
 ```json
@@ -65,18 +75,20 @@ DSH profile 的 `package.json` 加依赖并列入 `dsh.profile.bundles`：
 
 并在 `node_modules/@local/` 建 junction/symlink 指向本目录。重启 DSH 后输入框上方出现「🧠 记忆库」。
 
-配置（`cordis.patch.yml` 或 profile config）：
+## 配置
 
-```yaml
-- insert:
-    - id: memory-book
-      name: '@local/dsh-memory-book'
-      config:
-        baseUrl: 'http://127.0.0.1:8326/v1'   # OpenAI 兼容网关
-        apiKeyFile: 'C:/Users/<you>/.dsh/openai-gateway/api-key'
-        reviewModel: 'qodercn/q37fmodel'      # 整理记忆用的模型
-        reviewTimeoutMs: 180000
+`cordis.patch.yml` 只带通用默认值。**本机差异配置写到 `~/.dsh/memory-book/settings.json`**（优先级最高、不进 git）：
+
+```json
+{
+  "baseUrl": "http://127.0.0.1:8326/v1",
+  "apiKeyFile": "C:/Users/<you>/.dsh/openai-gateway/api-key",
+  "reviewModel": "<你的网关支持的模型>",
+  "reviewTimeoutMs": 180000
+}
 ```
+
+所有键都可省略走代码默认值；`apiKey` 可代替 `apiKeyFile` 直接内联密钥（不建议提交进任何 git）。
 
 ## API
 

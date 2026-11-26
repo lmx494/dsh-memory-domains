@@ -25,21 +25,40 @@ const DEFAULTS = {
   baseUrl: 'http://127.0.0.1:8326/v1',
   apiKeyFile: path.join(os.homedir(), '.dsh', 'openai-gateway', 'api-key'),
   apiKey: '',
-  reviewModel: 'qodercn/q37fmodel',
+  reviewModel: 'gpt-4o-mini',
   reviewTimeoutMs: 180_000,
   memoryDir: '',                    // 空 → ~/.dsh/memory-book
   sessionsDir: '',                  // 空 → ~/.dsh/sessions
+}
+
+// cordis.patch.yml 里的 config 是随仓库分发的通用默认；
+// 本机差异（网关地址/模型名/密钥路径）放 memoryDir/settings.json，优先级最高、不进 git。
+function loadLocalSettings(memoryDir) {
+  try {
+    const p = path.join(memoryDir, 'settings.json')
+    if (fs.existsSync(p)) return JSON.parse(fs.readFileSync(p, 'utf8'))
+  } catch (e) { log('settings.json 解析失败: ' + e.message) }
+  return {}
 }
 
 function mergeConfig(raw = {}) {
   const cfg = { ...DEFAULTS, ...raw }
   cfg.memoryDir = cfg.memoryDir || path.join(os.homedir(), '.dsh', 'memory-book')
   cfg.sessionsDir = cfg.sessionsDir || sessionsRoot()
+  const local = loadLocalSettings(cfg.memoryDir)
+  for (const k of ['enabled', 'baseUrl', 'apiKeyFile', 'apiKey', 'reviewModel', 'reviewTimeoutMs', 'memoryDir', 'sessionsDir']) {
+    if (local[k] !== undefined) cfg[k] = local[k]
+  }
   return cfg
 }
 
 let CURRENT = mergeConfig({})
 const reviewJobs = new Map()   // jobId → {state, session, drafts, error, started}
+const JOB_TTL_MS = 10 * 60 * 1000   // 完成的 job 留 10 分钟供前端轮询，然后清理
+function finishJob(jobId, patch) {
+  reviewJobs.set(jobId, { ...reviewJobs.get(jobId), ...patch })
+  setTimeout(() => reviewJobs.delete(jobId), JOB_TTL_MS).unref?.()
+}
 
 const LOG_FILE = path.join(os.homedir(), '.dsh', '_local', 'memory-book.log')
 function log(msg) {
@@ -138,16 +157,22 @@ const api = {
     reviewSession(CURRENT, data)
       .then(({ drafts }) => {
         for (const d of drafts) store.addCandidate(CURRENT.memoryDir, session, { ...d, source: `review:${session}` })
-        reviewJobs.set(jobId, { state: 'done', session, drafts: drafts.length, error: '' })
+        finishJob(jobId, { state: 'done', drafts: drafts.length, error: '' })
       })
-      .catch(e => reviewJobs.set(jobId, { state: 'error', session, error: String(e?.message || e).slice(0, 300) }))
+      .catch(e => finishJob(jobId, { state: 'error', error: String(e?.message || e).slice(0, 300) }))
     return { ok: true, job: jobId }
   },
 
   // GET /api/review/status?job=<id>
   'GET /api/review/status': async (req, url) => {
     const job = reviewJobs.get(url.searchParams.get('job') || '')
-    return job ? { ok: true, ...job } : { ok: false, error: 'job not found' }
+    if (!job) return { ok: false, error: 'job not found' }
+    // 兜底：running 超过超时上限还没结束的视为卡死（进程被杀等异常路径）
+    if (job.state === 'running' && Date.now() - job.started > CURRENT.reviewTimeoutMs + 60_000) {
+      finishJob(url.searchParams.get('job'), { state: 'error', error: 'job timeout' })
+      return { ok: true, ...reviewJobs.get(url.searchParams.get('job')) }
+    }
+    return { ok: true, ...job }
   },
 
   // POST /api/candidates/accept|reject {session, id}
@@ -329,11 +354,10 @@ export function apply(ctx, config) {
     handler: async (req, res) => {
       const u = new URL(req.url, 'http://127.0.0.1')
       log('raw url: ' + req.url)
-      // 宿主把前缀路由挂在 /api/ 命名空间下，req.url 可能是 /api/memory/api/x、
-      // /memory/api/x、/api/x 等任意形态——统一取最后一个 /api/ 之后的部分。
-      let pathname = u.pathname
-      if (pathname.includes('/api/')) pathname = '/api/' + pathname.split('/api/').pop()
-      else pathname = pathname.replace(/^\/memory/, '') || '/'
+      // 确定性前缀剥离：宿主可能把前缀路由挂在 /api/ 命名空间下（/api/memory/api/x）、
+      // 直给（/memory/api/x）、或剥净（/api/x、/x）——按已知前缀逐层去掉，而不是取最后一段。
+      let pathname = u.pathname.replace(/^\/api(?=\/)/, '').replace(/^\/memory(?=\/|$)/, '') || '/'
+      if (!pathname.startsWith('/api')) pathname = '/api' + (pathname === '/' ? '' : pathname)
       await handleApi(req, res, pathname === '/' ? '/api' : pathname, u.search)
     },
   }

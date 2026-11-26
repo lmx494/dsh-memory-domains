@@ -1,11 +1,14 @@
 # dsh-memory-book bundle patch — 插入 Host 插件行（含前端 client 半区）。
+# 这里只放随仓库分发的通用默认；本机差异配置（网关地址/模型名/密钥路径）
+# 请写到 ~/.dsh/memory-book/settings.json，优先级高于这里且不进 git。
 - insert:
     - id: memory-book
       name: '@local/dsh-memory-book'
       config:
         enabled: true
-        baseUrl: 'http://127.0.0.1:8326/v1'
-        apiKeyFile: 'C:/Users/lmxzsa/.dsh/openai-gateway/api-key'
-        reviewModel: 'qodercn/q37fmodel'     # 整理记忆用的模型（建议reasoner档）
-        reviewTimeoutMs: 180000
+        # 以下均可省略走代码默认值：
+        # baseUrl: 'http://127.0.0.1:8326/v1'          # OpenAI 兼容网关
+        # apiKeyFile: '~/.dsh/openai-gateway/api-key'  # 网关密钥文件（也可用 apiKey 直接给）
+        # reviewModel: 'gpt-4o-mini'                  # 整理记忆用的模型，按你的网关改
+        # reviewTimeoutMs: 180000
         # memoryDir / sessionsDir 留空走默认：~/.dsh/memory-book 与 ~/.dsh/sessions
