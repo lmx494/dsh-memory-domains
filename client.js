@@ -68,6 +68,7 @@ window.__ModuleLoader__.load({
       ".dshmb-badge{font-size:10px;border-radius:4px;padding:1px 6px;background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06));color:var(--dsw-alias-label-secondary,#3d5470);white-space:nowrap}",
       ".dshmb-badge.g{background:rgba(47,111,237,.12);color:#2f6fed}",
       ".dshmb-badge.m{background:rgba(214,69,69,.12);color:#d64545}",
+      ".dshmb-badge.d{background:rgba(20,140,90,.12);color:#1a8a5c}",
       ".dshmb-ctitle{font-weight:600;font-size:13px;flex:1;word-break:break-word}",
       ".dshmb-content{font-size:12px;line-height:1.65;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-primary,#16283c)}",
       ".dshmb-meta{font-size:11px;color:var(--dsw-alias-label-tertiary,#5b7288);margin-top:5px;word-break:break-all}",
@@ -266,6 +267,7 @@ window.__ModuleLoader__.load({
         box.innerHTML = entries.length ? entries.map(function (e) {
           return '<div class="dshmb-card">' +
             '<div class="dshmb-card-top"><span class="dshmb-badge' + (e.type === 'mistake' ? ' m' : '') + '">' + (TYPE_LABEL[e.type] || e.type) + '·草稿</span>' +
+            (e.domain ? '<span class="dshmb-badge d">' + esc(e.domain) + '</span>' : '') +
             '<span class="dshmb-ctitle">' + esc(e.title) + '</span></div>' +
             '<div class="dshmb-content">' + esc(e.content) + '</div>' +
             (e.evidence ? '<div class="dshmb-meta">来源: ' + esc(e.evidence) + '</div>' : '') +
@@ -293,6 +295,7 @@ window.__ModuleLoader__.load({
 
     function cardHtml(e, scope) {
       var badge = '<span class="dshmb-badge' + (scope === 'global' ? ' g' : '') + '">' + (TYPE_LABEL[e.type] || e.type) + '</span>';
+      if (e.domain) badge += '<span class="dshmb-badge d">' + esc(e.domain) + '</span>';
       if (scope === 'global') badge += '<span class="dshmb-badge g">全局</span>';
       if (e.status === 'archived') badge += '<span class="dshmb-badge">已归档</span>';
       var ops = '';
@@ -395,6 +398,7 @@ window.__ModuleLoader__.load({
           return '<span class="dshmb-tchip' + (i === 0 ? ' on' : '') + '" data-t="' + t + '">' + (TYPE_LABEL[t] || t) + '</span>';
         }).join('') + '</div>' +
         '<input class="dshmb-f-title" placeholder="标题（一句话）">' +
+        '<input class="dshmb-f-domain" placeholder="领域标签（可选，如 robotics/stm32；留空=通用）">' +
         '<textarea class="dshmb-f-content" placeholder="内容（自包含，脱离会话也能看懂）"></textarea>' +
         '<div style="display:flex;gap:8px"><button class="dshmb-act primary dshmb-f-ok">保存</button>' +
         '<button class="dshmb-act dshmb-f-no">取消</button></div>';
@@ -408,9 +412,10 @@ window.__ModuleLoader__.load({
       div.querySelector('.dshmb-f-no').onclick = function () { div.remove(); };
       div.querySelector('.dshmb-f-ok').onclick = function () {
         var title = div.querySelector('.dshmb-f-title').value.trim();
+        var domain = div.querySelector('.dshmb-f-domain').value.trim();
         var content = div.querySelector('.dshmb-f-content').value.trim();
         if (!title || !content) { toast('标题和内容都要填'); return; }
-        post(API + '/create', { scope: isGlobal ? 'global' : 'session', session: sess, type: typeVal, title: title, content: content })
+        post(API + '/create', { scope: isGlobal ? 'global' : 'session', session: sess, type: typeVal, title: title, content: content, domain: domain })
           .then(function (j) { if (j.ok) { div.remove(); renderBody(); toast('已记下'); } else toast('失败：' + (j.error || '')); })
           .catch(function () { toast('请求失败'); });
       };
@@ -432,6 +437,7 @@ window.__ModuleLoader__.load({
           return '<span class="dshmb-tchip' + (t === typeVal ? ' on' : '') + '" data-t="' + t + '">' + (TYPE_LABEL[t] || t) + '</span>';
         }).join('') + '</div>' +
         '<input class="dshmb-f-title" placeholder="标题（一句话）" value="' + esc(entry.title || '') + '">' +
+        '<input class="dshmb-f-domain" placeholder="领域标签（可选，留空=通用）" value="' + esc(entry.domain || '') + '">' +
         '<textarea class="dshmb-f-content" placeholder="内容（自包含，脱离会话也能看懂）">' + esc(entry.content || '') + '</textarea>' +
         '<input class="dshmb-f-ev" placeholder="来源/证据（可选，msg#N 或说明）" value="' + esc(entry.evidence || '') + '">' +
         '<div style="display:flex;gap:8px"><button class="dshmb-act primary dshmb-f-ok">保存修改</button>' +
@@ -446,10 +452,11 @@ window.__ModuleLoader__.load({
       div.querySelector('.dshmb-f-no').onclick = function () { div.remove(); };
       div.querySelector('.dshmb-f-ok').onclick = function () {
         var title = div.querySelector('.dshmb-f-title').value.trim();
+        var domain = div.querySelector('.dshmb-f-domain').value.trim();
         var content = div.querySelector('.dshmb-f-content').value.trim();
         var evidence = div.querySelector('.dshmb-f-ev').value.trim();
         if (!title || !content) { toast('标题和内容都要填'); return; }
-        post(API + '/candidates/update', { session: view.id, id: entry.id, type: typeVal, title: title, content: content, evidence: evidence })
+        post(API + '/candidates/update', { session: view.id, id: entry.id, type: typeVal, title: title, content: content, evidence: evidence, domain: domain })
           .then(function (j) { if (j.ok) { renderBody(); toast('已更新'); } else toast('失败：' + (j.error || '')); })
           .catch(function () { toast('请求失败'); });
       };

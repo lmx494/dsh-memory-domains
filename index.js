@@ -104,7 +104,9 @@ const api = {
     ok: true,
     pending: sessionsPending(),
     sessions: listSessions(CURRENT.sessionsDir, { parseTitles: false }).map(s => ({
-      id: s.id, title: s.title || s.id, cwd: s.cwd, ws: s.ws, mtime: s.mtime, msgs: s.msgs,
+      id: s.id, title: s.title || s.id,
+      cwd: s.cwd ? String(s.cwd).split(/[\\/]/).pop() : '',   // 只回 basename，不泄整机路径
+      ws: s.ws, mtime: s.mtime, msgs: s.msgs,
     })),
   }),
 
@@ -198,7 +200,7 @@ const api = {
     const scope = b.scope === 'global' ? 'global' : 'session'
     const e = store.addMemory(CURRENT.memoryDir, {
       scope, session: b.session, type: b.type, title: b.title, content: b.content,
-      evidence: b.evidence, source: 'manual',
+      evidence: b.evidence, domain: b.domain, source: 'manual',
     })
     return { ok: true, entry: e }
   },
@@ -206,12 +208,28 @@ const api = {
 
 function jsonErr(code, error) { return { ok: false, error, _code: code } }
 
+/* ---- 本机 API 防浏览器跨站调用（记忆投毒/删除是核心威胁）----
+ * 浏览器跨域请求必带 Origin 且伪造不了；非浏览器本机客户端不带 Origin（本机已可信）。
+ * Host 必须是 loopback——防 DNS rebinding 把 attacker.com 解析到 127.0.0.1。 */
+const HOST_RE = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i
+function hostAllowed(req) { return HOST_RE.test(String(req.headers?.host || '')) }
+function originOk(req) {
+  const o = req.headers?.origin
+  if (!o) return true
+  try { return new URL(o).host.toLowerCase() === String(req.headers.host || '').toLowerCase() } catch { return false }
+}
+
 async function handleApi(req, res, pathname, search) {
   const key = `${req.method} ${pathname}`
   const handler = api[key]
   const url = new URL(search || '/', 'http://x')
   const t0 = Date.now()
   try {
+    if (!hostAllowed(req)) { log(`API ${key} 403 bad host=${req.headers?.host}`); return json(res, 403, { ok: false, error: 'forbidden: untrusted host' }) }
+    if (req.method !== 'GET' && req.method !== 'HEAD' && !originOk(req)) {
+      log(`API ${key} 403 bad origin=${req.headers?.origin}`)
+      return json(res, 403, { ok: false, error: 'forbidden: cross-origin' })
+    }
     if (!handler) { log(`API 404 ${key}`); return json(res, 404, { ok: false, error: 'not found' }) }
     const out = await handler(req, url)
     if (out && out._code) { log(`API ${key} → ${out._code} ${Date.now() - t0}ms`); return json(res, out._code, out) }
@@ -237,7 +255,7 @@ const TOOL_OUTPUT_SCHEMA = {
         properties: {
           id: { type: 'string' }, type: { type: 'string' }, scope: { type: 'string' },
           session: { type: 'string' }, title: { type: 'string' }, content: { type: 'string' },
-          evidence: { type: 'string' }, source: { type: 'string' }, created_at: { type: 'string' },
+          evidence: { type: 'string' }, domain: { type: 'string' }, source: { type: 'string' }, created_at: { type: 'string' },
         },
       },
     },
@@ -254,6 +272,7 @@ const TOOL = {
       scope: { type: 'string', description: "all(默认)|session|global" },
       session: { type: 'string', description: '限定会话 id（scope=session 时有用）' },
       type: { type: 'string', description: 'mistake|fact|skill|pref' },
+      domain: { type: 'string', description: '领域标签过滤（如 robotics/stm32）；未标 domain 的通用条目始终命中' },
       limit: { type: 'number', description: '最多返回条数（默认10）' },
     },
     required: ['query'],
@@ -268,6 +287,7 @@ const TOOL = {
       scope: ['session', 'global', 'all'].includes(args.scope) ? args.scope : 'all',
       session: String(args.session || ''),
       type: String(args.type || ''),
+      domain: String(args.domain || ''),
       limit: Math.min(50, Math.max(1, Number(args.limit) || 10)),
     })
     return { hits, note: hits.length ? '' : `记忆库无命中：query="${args.query}"。未命中≠没有相关经验——可建议用户整理记忆或手动记录` }
@@ -279,7 +299,7 @@ function renderHits(value) {
   const hits = Array.isArray(value?.hits) ? value.hits : []
   if (!hits.length) return `（${value?.note || '记忆库无命中'}）`
   return hits.map(e =>
-    `[${store.TYPE_LABEL[e.type] || e.type}${e.scope === 'global' ? '/全局' : ''}] ${e.title}\n${e.content}` +
+    `[${store.TYPE_LABEL[e.type] || e.type}${e.scope === 'global' ? '/全局' : ''}${e.domain ? '/' + e.domain : ''}] ${e.title}\n${e.content}` +
     (e.evidence ? `\n来源: ${e.evidence}` : '')).join('\n\n---\n\n')
 }
 
