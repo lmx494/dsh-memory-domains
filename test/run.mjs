@@ -124,6 +124,33 @@ t('searchMemories: CJK bigram 召回——跨写法命中', () => {
   assert.equal(hits.length, 1)
   assert.equal(hits[0].title, 'PID 调参')
 })
+t('priority: AI建议→人审覆盖→检索加权', () => {
+  fresh()
+  const d = store.addDomain(DIR, { name: 'd', desc: 'x' })
+  // 草稿带 high 建议，accept 默认保留；显式 normal 降级
+  store.addCandidate(DIR, 's1', { title: '踩坑', content: 'PID 内容', priority: 'high' })
+  const id1 = store.listCandidates(DIR, 's1')[0].id
+  const e1 = store.acceptCandidate(DIR, 's1', id1, { scope: 'domain', domain: d.slug })
+  assert.equal(e1.priority, 'high')
+  store.addCandidate(DIR, 's1', { title: '踩坑2', content: 'PID 内容2', priority: 'high' })
+  const id2 = store.listCandidates(DIR, 's1')[0].id
+  const e2 = store.acceptCandidate(DIR, 's1', id2, { scope: 'domain', domain: d.slug, priority: 'normal' })
+  assert.equal(e2.priority, undefined)
+  // 同内容 normal vs high：high 排前（×1.5 权重）
+  store.addMemory(DIR, { scope: 'domain', domain: d.slug, title: '普通PID', content: 'PID 说明', priority: 'normal' })
+  store.addMemory(DIR, { scope: 'domain', domain: d.slug, title: '高PID', content: 'PID 说明', priority: 'high' })
+  const hits = store.searchMemories(DIR, { query: 'PID 说明' })
+  assert.equal(hits[0].priority, 'high')
+  // updateMemory 调优先级（不进 history）
+  const u = store.updateMemory(DIR, 'domain', d.slug, e1.id, { priority: 'normal' })
+  assert.equal(u.priority, undefined)
+  assert.equal((u.history || []).length, 0)
+})
+t('parseDrafts: priority 归一化', () => {
+  const ds = parseDrafts('[{"type":"fact","title":"t","content":"c","priority":"high"},{"type":"fact","title":"t2","content":"c2","priority":"urgent"}]')
+  assert.equal(ds[0].priority, 'high')
+  assert.equal(ds[1].priority, 'normal')
+})
 t('updateMemory: history 快照截断', () => {
   fresh()
   const d = store.addDomain(DIR, { name: 'd', desc: 'x' })

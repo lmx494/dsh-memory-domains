@@ -80,6 +80,7 @@ window.__ModuleLoader__.load({
       ".dshmb-badge.g{background:rgba(47,111,237,.12);color:#2f6fed}",
       ".dshmb-badge.m{background:rgba(214,69,69,.12);color:#d64545}",
       ".dshmb-badge.d{background:rgba(20,140,90,.12);color:#1a8a5c}",
+      ".dshmb-badge.p{background:rgba(200,140,0,.14);color:#9a6b00}",
       ".dshmb-ctitle{font-weight:600;font-size:13px;flex:1;word-break:break-word}",
       ".dshmb-content{font-size:12px;line-height:1.65;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-primary,#16283c)}",
       ".dshmb-meta{font-size:11px;color:var(--dsw-alias-label-tertiary,#5b7288);margin-top:5px;word-break:break-all}",
@@ -333,6 +334,7 @@ window.__ModuleLoader__.load({
       if (e.scope === 'global') badge += '<span class="dshmb-badge g">全局</span>';
       else if (e.domain) badge += '<span class="dshmb-badge d">' + esc(domainName(e.domain)) + '</span>';
       if (e.status === 'archived') badge += '<span class="dshmb-badge">已归档</span>';
+      if (e.priority === 'high') badge += '<span class="dshmb-badge p">★高</span>';
       var ops = '';
       if (e.scope === 'domain' && e.status !== 'archived') {
         ops += '<button class="dshmb-mini" data-op="promote" data-id="' + esc(e.id) + '" data-domain="' + esc(e.domain) + '">升级全局</button>';
@@ -340,6 +342,9 @@ window.__ModuleLoader__.load({
       ops += '<button class="dshmb-mini" data-op="' + (e.status === 'archived' ? 'unarchive' : 'archive') + '" data-id="' + esc(e.id) +
         '" data-scope="' + esc(e.scope || loc.scope) + '" data-domain="' + esc(e.domain || loc.domain || '') + '">' +
         (e.status === 'archived' ? '恢复' : '归档') + '</button>';
+      ops += '<button class="dshmb-mini" data-op="prio" data-id="' + esc(e.id) + '" data-priority="' + (e.priority === 'high' ? 'high' : 'normal') +
+        '" data-scope="' + esc(e.scope || loc.scope) + '" data-domain="' + esc(e.domain || loc.domain || '') + '">' +
+        (e.priority === 'high' ? '★高→普通' : '普通→★高') + '</button>';
       ops += '<button class="dshmb-mini" data-op="del" data-id="' + esc(e.id) +
         '" data-scope="' + esc(e.scope || loc.scope) + '" data-domain="' + esc(e.domain || loc.domain || '') + '">删除</button>';
       return '<div class="dshmb-card' + (e.status === 'archived' ? ' arch' : '') + '">' +
@@ -383,6 +388,7 @@ window.__ModuleLoader__.load({
       var sug = e.domain && domainBySlug(e.domain) ? domainBySlug(e.domain).name : '';
       var badge = '<span class="dshmb-badge' + (e.type === 'mistake' ? ' m' : '') + '">' + (TYPE_LABEL[e.type] || e.type) + '·草稿</span>';
       if (e.domain) badge += '<span class="dshmb-badge d">建议:' + esc(sug || e.domain) + '</span>';
+      if (e.priority === 'high') badge += '<span class="dshmb-badge p">★高</span>';
       var picking = pickState && pickState.id === e.id;
       var ops = picking
         ? ''
@@ -396,6 +402,9 @@ window.__ModuleLoader__.load({
             return '<button class="dshmb-tchip' + (pickState.domain === d.slug ? ' on' : '') + '" type="button" data-pickdom="' + esc(d.slug) + '">' + esc(d.name) + '</button>';
           }).join('') +
           '<button class="dshmb-tchip' + (pickState.scope === 'global' ? ' on' : '') + '" type="button" data-pickdom="__global__">🌐 全局</button>' +
+          '<span style="width:6px"></span>优先级：' +
+          '<button class="dshmb-tchip' + (pickState.priority === 'high' ? ' on' : '') + '" type="button" data-pickpri="high">★高</button>' +
+          '<button class="dshmb-tchip' + (pickState.priority !== 'high' ? ' on' : '') + '" type="button" data-pickpri="normal">普通</button>' +
           '<button class="dshmb-mini" type="button" data-op="acceptgo" data-id="' + esc(e.id) + '">确认</button>' +
           '<button class="dshmb-mini" type="button" data-op="pickcancel">取消</button></div>';
       }
@@ -490,14 +499,14 @@ window.__ModuleLoader__.load({
         if (!ce) return;
         // 默认选中 AI 建议的领域，否则全局
         var sug = ce.domain && domainBySlug(ce.domain) ? ce.domain : '__global__';
-        pickState = { session: view.id, id: id, scope: sug === '__global__' ? 'global' : 'domain', domain: sug === '__global__' ? '' : sug };
+        pickState = { session: view.id, id: id, scope: sug === '__global__' ? 'global' : 'domain', domain: sug === '__global__' ? '' : sug, priority: ce.priority === 'high' ? 'high' : 'normal' };
         renderBody();
         return;
       }
       if (op === 'pickcancel') { pickState = null; renderBody(); return; }
       if (op === 'acceptgo') {
         if (!pickState) return;
-        post(API + '/candidates/accept', { session: pickState.session, id: pickState.id, scope: pickState.scope, domain: pickState.domain })
+        post(API + '/candidates/accept', { session: pickState.session, id: pickState.id, scope: pickState.scope, domain: pickState.domain, priority: pickState.priority })
           .then(function (j) {
             if (!j.ok) { toast('入库失败：' + (j.error || '')); return; }
             pickState = null;
@@ -515,6 +524,7 @@ window.__ModuleLoader__.load({
       var dom = el && el.dataset.domain ? el.dataset.domain : (view.name === 'domain' ? view.slug : '');
       var calls = {
         promote: post(API + '/promote', { domain: dom, id: id }),
+        prio: post(API + '/priority', { scope: scope, domain: dom, id: id, priority: el && el.dataset.priority === 'high' ? 'normal' : 'high' }),
         archive: post(API + '/archive', { scope: scope, domain: dom, id: id, archived: true }),
         unarchive: post(API + '/archive', { scope: scope, domain: dom, id: id, archived: false }),
         del: post(API + '/delete', { scope: scope, domain: dom, id: id }),
@@ -586,11 +596,15 @@ window.__ModuleLoader__.load({
       var div = document.createElement('div');
       div.className = 'dshmb-form';
       var typeVal = 'mistake';
+      var priVal = 'normal';
       div.innerHTML =
         '<div class="dshmb-types">' +
         ['mistake', 'fact', 'skill', 'pref'].map(function (t, i) {
           return '<span class="dshmb-tchip' + (i === 0 ? ' on' : '') + '" data-t="' + t + '">' + (TYPE_LABEL[t] || t) + '</span>';
         }).join('') + '</div>' +
+        '<div class="dshmb-types" style="margin-top:0"><span style="font-size:11px;align-self:center">优先级</span>' +
+        '<span class="dshmb-tchip' + (priVal === 'high' ? ' on' : '') + '" data-pri="high">★高</span>' +
+        '<span class="dshmb-tchip on" data-pri="normal">普通</span></div>' +
         '<input class="dshmb-f-title" placeholder="标题（一句话）">' +
         '<textarea class="dshmb-f-content" placeholder="内容（自包含，脱离会话也能看懂）"></textarea>' +
         '<input class="dshmb-f-ev" placeholder="来源/证据（可选）">' +
@@ -598,8 +612,13 @@ window.__ModuleLoader__.load({
         '<button class="dshmb-act dshmb-f-no">取消</button></div>';
       div.querySelectorAll('.dshmb-tchip').forEach(function (chip) {
         chip.addEventListener('click', function () {
-          typeVal = chip.dataset.t;
-          div.querySelectorAll('.dshmb-tchip').forEach(function (c) { c.classList.toggle('on', c === chip); });
+          if (chip.dataset.t) {
+            typeVal = chip.dataset.t;
+            div.querySelectorAll('[data-t]').forEach(function (c) { c.classList.toggle('on', c === chip); });
+          } else if (chip.dataset.pri) {
+            priVal = chip.dataset.pri;
+            div.querySelectorAll('[data-pri]').forEach(function (c) { c.classList.toggle('on', c === chip); });
+          }
         });
       });
       bodyEl.insertBefore(div, bodyEl.firstChild);
@@ -609,7 +628,7 @@ window.__ModuleLoader__.load({
         var content = div.querySelector('.dshmb-f-content').value.trim();
         var evidence = div.querySelector('.dshmb-f-ev').value.trim();
         if (!title || !content) { toast('标题和内容都要填'); return; }
-        post(API + '/create', { scope: loc.scope, domain: loc.domain, type: typeVal, title: title, content: content, evidence: evidence })
+        post(API + '/create', { scope: loc.scope, domain: loc.domain, type: typeVal, title: title, content: content, evidence: evidence, priority: priVal })
           .then(function (j) { if (j.ok) { div.remove(); renderBody(); toast('已记下'); } else toast('失败：' + (j.error || '')); })
           .catch(function () { toast('请求失败'); });
       };
@@ -625,11 +644,15 @@ window.__ModuleLoader__.load({
       var div = document.createElement('div');
       div.className = 'dshmb-form';
       var typeVal = entry.type || 'mistake';
+      var priVal = entry.priority === 'high' ? 'high' : 'normal';
       div.innerHTML =
         '<div class="dshmb-types">' +
         ['mistake', 'fact', 'skill', 'pref'].map(function (t) {
           return '<span class="dshmb-tchip' + (t === typeVal ? ' on' : '') + '" data-t="' + t + '">' + (TYPE_LABEL[t] || t) + '</span>';
         }).join('') + '</div>' +
+        '<div class="dshmb-types" style="margin-top:0"><span style="font-size:11px;align-self:center">优先级</span>' +
+        '<span class="dshmb-tchip' + (priVal === 'high' ? ' on' : '') + '" data-pri="high">★高</span>' +
+        '<span class="dshmb-tchip' + (priVal !== 'high' ? ' on' : '') + '" data-pri="normal">普通</span></div>' +
         '<input class="dshmb-f-title" placeholder="标题（一句话）" value="' + esc(entry.title || '') + '">' +
         '<div class="dshmb-meta" style="margin:0">建议领域（slug，可改；留空=入库时再选）</div>' +
         '<input class="dshmb-f-domain" placeholder="领域 slug（可选）" value="' + esc(entry.domain || '') + '">' +
@@ -639,8 +662,13 @@ window.__ModuleLoader__.load({
         '<button class="dshmb-act dshmb-f-no">取消</button></div>';
       div.querySelectorAll('.dshmb-tchip').forEach(function (chip) {
         chip.addEventListener('click', function () {
-          typeVal = chip.dataset.t;
-          div.querySelectorAll('.dshmb-tchip').forEach(function (c) { c.classList.toggle('on', c === chip); });
+          if (chip.dataset.t) {
+            typeVal = chip.dataset.t;
+            div.querySelectorAll('[data-t]').forEach(function (c) { c.classList.toggle('on', c === chip); });
+          } else if (chip.dataset.pri) {
+            priVal = chip.dataset.pri;
+            div.querySelectorAll('[data-pri]').forEach(function (c) { c.classList.toggle('on', c === chip); });
+          }
         });
       });
       card.appendChild(div);
@@ -651,7 +679,7 @@ window.__ModuleLoader__.load({
         var content = div.querySelector('.dshmb-f-content').value.trim();
         var evidence = div.querySelector('.dshmb-f-ev').value.trim();
         if (!title || !content) { toast('标题和内容都要填'); return; }
-        post(API + '/candidates/update', { session: view.id, id: entry.id, type: typeVal, title: title, content: content, evidence: evidence, domain: domain })
+        post(API + '/candidates/update', { session: view.id, id: entry.id, type: typeVal, title: title, content: content, evidence: evidence, domain: domain, priority: priVal })
           .then(function (j) { if (j.ok) { renderBody(); toast('已更新'); } else toast('失败：' + (j.error || '')); })
           .catch(function () { toast('请求失败'); });
       };
@@ -694,6 +722,12 @@ window.__ModuleLoader__.load({
           if (v === '__global__') { pickState.scope = 'global'; pickState.domain = ''; }
           else { pickState.scope = 'domain'; pickState.domain = v; }
           bodyEl.querySelectorAll('[data-pickdom]').forEach(function (c) { c.classList.toggle('on', c === pickdom); });
+          return;
+        }
+        var pickpri = e.target.closest ? e.target.closest('[data-pickpri]') : null;
+        if (pickpri && pickState) {
+          pickState.priority = pickpri.dataset.pickpri === 'high' ? 'high' : 'normal';
+          bodyEl.querySelectorAll('[data-pickpri]').forEach(function (c) { c.classList.toggle('on', c === pickpri); });
           return;
         }
         var op = e.target.closest ? e.target.closest('[data-op]') : null;

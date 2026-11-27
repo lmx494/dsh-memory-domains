@@ -256,7 +256,7 @@ const api = {
     const b = await readBody(req)
     try {
       const e = store.acceptCandidate(CURRENT.memoryDir, String(b.session || ''), String(b.id || ''),
-        { scope: b.scope, domain: b.domain })
+        { scope: b.scope, domain: b.domain, priority: b.priority })
       return e ? { ok: true, entry: e } : jsonErr(404, '草稿不存在')
     } catch (e2) { return jsonErr(400, e2.message) }
   },
@@ -289,6 +289,15 @@ const api = {
     return e ? { ok: true, entry: e } : jsonErr(404, '条目不存在')
   },
 
+  // POST /api/priority {scope, domain?, id, priority:'high'|'normal'} — 入库后调优先级
+  'POST /api/priority': async (req) => {
+    const b = await readBody(req)
+    const scope = b.scope === 'global' ? 'global' : 'domain'
+    const e = store.updateMemory(CURRENT.memoryDir, scope, b.domain, String(b.id || ''),
+      { priority: b.priority === 'high' ? 'high' : 'normal' })
+    return e ? { ok: true, entry: e } : jsonErr(404, '条目不存在')
+  },
+
   // POST /api/delete {scope, domain?, id}
   'POST /api/delete': async (req) => {
     const b = await readBody(req)
@@ -305,7 +314,7 @@ const api = {
     try {
       const e = store.addMemory(CURRENT.memoryDir, {
         scope, domain: b.domain, type: b.type, title: b.title, content: b.content,
-        evidence: b.evidence, source: 'manual',
+        evidence: b.evidence, priority: b.priority, source: 'manual',
       })
       return { ok: true, entry: e }
     } catch (e2) { return jsonErr(400, e2.message) }
@@ -368,7 +377,7 @@ const TOOL_OUTPUT_SCHEMA = {
         required: ['id', 'type', 'scope', 'title', 'content'],
         properties: {
           id: { type: 'string' }, type: { type: 'string' }, scope: { type: 'string' },
-          domain: { type: 'string' }, title: { type: 'string' }, content: { type: 'string' },
+          domain: { type: 'string' }, priority: { type: 'string' }, title: { type: 'string' }, content: { type: 'string' },
           evidence: { type: 'string' }, source: { type: 'string' }, created_at: { type: 'string' },
         },
       },
