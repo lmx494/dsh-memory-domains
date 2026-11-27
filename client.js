@@ -122,8 +122,9 @@ window.__ModuleLoader__.load({
     var candCache = {};                     // 草稿 id → 条目
     var pickState = null;                   // {session,id} 正在选入库目标的草稿
 
+    // 调用方一律传完整路径（API + '/xxx'），这里不再拼前缀——避免 /memory/api/memory/api 双前缀。
     function api(path, opts) {
-      return fetch(API + path, opts).then(function (r) { return r.json(); });
+      return fetch(path, opts).then(function (r) { return r.json(); });
     }
     function post(path, body) {
       return api(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });
