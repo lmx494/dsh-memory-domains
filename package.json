@@ -1,6 +1,6 @@
 {
   "name": "dsh-memory-domains",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "main": "./index.js",
   "exports": {
@@ -9,15 +9,37 @@
     "./package.json": "./package.json"
   },
   "description": "人审策展的 agent 记忆库：领域/全局两级知识库，会话轨迹→AI起草→人审入库，memory_search 工具供 agent 按需检索。AI 绝不自主写入。",
-  "keywords": ["deepseek-harness", "dsh", "plugin", "memory", "knowledge-base", "agent-memory"],
-  "repository": { "type": "git", "url": "git+https://github.com/lmx494/dsh-memory-domains.git" },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "plugin",
+    "memory",
+    "knowledge-base",
+    "agent-memory"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lmx494/dsh-memory-domains.git"
+  },
   "homepage": "https://github.com/lmx494/dsh-memory-domains#readme",
   "bugs": "https://github.com/lmx494/dsh-memory-domains/issues",
   "license": "MIT",
-  "scripts": { "test": "node test/run.mjs" },
-  "files": ["index.js", "client.js", "lib/", "cordis.patch.yml"],
+  "scripts": {
+    "test": "node test/run.mjs"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib/",
+    "cordis.patch.yml"
+  ],
   "dsh": {
-    "bundle": { "patch": "./cordis.patch.yml" },
-    "client": { "platform": "web", "immediately": true }
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
   }
 }
