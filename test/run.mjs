@@ -102,6 +102,36 @@ t('searchMemories: 多词 AND + 部分回退', () => {
   // scope=domain 只搜该领域
   assert.equal(store.searchMemories(DIR, { query: '115200', scope: 'domain', domain: d.slug }).length, 1)
 })
+t('searchMemories: BM25 排序——词频/长度/IDF 起作用', () => {
+  fresh()
+  const d = store.addDomain(DIR, { name: 'd', desc: 'x' })
+  // A：title 命中 + 短文档；B：content 命中多次但文档很长 → A 应排前（字段权重+长度归一）
+  store.addMemory(DIR, { scope: 'domain', domain: d.slug, title: 'PID整定', content: '简短' })
+  store.addMemory(DIR, { scope: 'domain', domain: d.slug, title: '其他', content: 'PID ' + '填充词 '.repeat(200) + 'PID PID PID' })
+  const r = store.searchMemories(DIR, { query: 'PID' })
+  assert.equal(r[0].title, 'PID整定')
+  // IDF：'稀有词'只出现在一篇 → 比常见词贡献更高分（这里验证不报错且命中）
+  store.addMemory(DIR, { scope: 'global', title: '稀有概念', content: '独一份的知识' })
+  assert.equal(store.searchMemories(DIR, { query: '稀有概念' })[0].title, '稀有概念')
+})
+t('searchMemories: CJK bigram 召回——跨写法命中', () => {
+  fresh()
+  const d = store.addDomain(DIR, { name: 'd', desc: 'x' })
+  // 文档写"参数 整定"（有空格），查询写"参数整定"（无空格）——bigram 桥接
+  store.addMemory(DIR, { scope: 'domain', domain: d.slug, title: 'PID 调参', content: '参数 整定 的顺序：先大Kp' })
+  store.addMemory(DIR, { scope: 'domain', domain: d.slug, title: '无关', content: '天气不错' })
+  const hits = store.searchMemories(DIR, { query: '参数整定' })
+  assert.equal(hits.length, 1)
+  assert.equal(hits[0].title, 'PID 调参')
+})
+t('updateMemory: history 快照截断', () => {
+  fresh()
+  const d = store.addDomain(DIR, { name: 'd', desc: 'x' })
+  const m = store.addMemory(DIR, { scope: 'domain', domain: d.slug, title: 't'.repeat(300), content: 'c'.repeat(2000) })
+  const u = store.updateMemory(DIR, 'domain', d.slug, m.id, { title: '新' })
+  assert.ok(u.history[0].title.length <= 120)
+  assert.ok(u.history[0].content.length <= 400)
+})
 t('searchMemories: 空 query 返回全部（面板列表）', () => {
   fresh()
   const d = store.addDomain(DIR, { name: 'd', desc: 'x' })

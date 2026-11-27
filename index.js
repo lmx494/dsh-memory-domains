@@ -444,7 +444,7 @@ function renderMemoryPrompt() {
       if (domains.length > PROMPT_MAX_DOMAINS) lines.push(`- …另有 ${domains.length - PROMPT_MAX_DOMAINS} 个领域`)
     }
     lines.push(`全局记忆 ${globalN} 条（跨领域通用）。`)
-    lines.push('用法：memory_search query="关键词"；scope=domain&domain=<slug> 精搜单领域，scope=all 全库。多词按 AND 匹配、标题权重最高。')
+    lines.push('用法：memory_search query="关键词"；scope=domain&domain=<slug> 精搜单领域，scope=all 全库。多词按 AND 匹配、BM25 排序（标题权重最高），中文可不加空格分词。')
     lines.push('未命中≠没有相关经验——可建议用户点「整理记忆」沉淀，或手动添加。')
     lines.push('</dsh_memory_book>')
     return lines.join('\n')
