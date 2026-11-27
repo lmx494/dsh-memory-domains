@@ -87,6 +87,9 @@ window.__ModuleLoader__.load({
       ".dshmb-mini{cursor:pointer;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.14));border-radius:5px;",
       "background:transparent;color:var(--dsw-alias-label-secondary,#3d5470);font-size:11px;padding:1px 8px}",
       ".dshmb-mini:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06))}",
+      ".dshmb-mini:disabled,.dshmb-act:disabled{opacity:.55;cursor:default}",
+      ".dshmb-busy{display:inline-block;animation:dshmb-pulse 1.2s ease-in-out infinite}",
+      "@keyframes dshmb-pulse{0%,100%{opacity:1}50%{opacity:.35}}",
       ".dshmb-form{display:flex;flex-direction:column;gap:6px;margin:10px 0;padding:10px;border:1px dashed var(--dsw-alias-border-l2,rgba(0,0,0,.18));border-radius:8px}",
       ".dshmb-form input,.dshmb-form textarea{border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.14));border-radius:6px;",
       "background:transparent;color:inherit;font-size:12px;padding:5px 7px;font-family:inherit}",
@@ -155,6 +158,14 @@ window.__ModuleLoader__.load({
       var s = sessionById(id);
       return s ? (s.title || s.id.slice(0, 8)) : id.slice(0, 8);
     }
+    function isReviewing(sid) { return !!(reviewJob && reviewSessionId === sid); }
+    // 「✨ 整理」按钮 HTML：整理中变成禁用的脉冲按钮
+    function reviewBtnHtml(sid, cls) {
+      if (isReviewing(sid)) {
+        return '<button class="' + cls + '" type="button" disabled><span class="dshmb-busy">⏳</span> 整理中…</button>';
+      }
+      return '<button class="' + cls + '" type="button" data-op="review" data-sid="' + esc(sid) + '">✨ 整理</button>';
+    }
     function domainBySlug(slug) {
       return domains.find(function (d) { return d.slug === slug; }) || null;
     }
@@ -211,13 +222,14 @@ window.__ModuleLoader__.load({
         barEl.appendChild(bEdit);
       }
       if (view.name === 'session') {
-        var bRev = document.createElement('button');
-        bRev.className = 'dshmb-act primary';
-        bRev.type = 'button';
-        bRev.textContent = '✨ 整理记忆';
-        bRev.title = 'AI 回顾这个会话的轨迹，起草记忆卡到待审区（人审后选领域入库）';
-        bRev.addEventListener('click', function () { startReview(view.id); });
-        barEl.appendChild(bRev);
+        var bRevWrap = document.createElement('span');
+        bRevWrap.innerHTML = reviewBtnHtml(view.id, 'dshmb-act primary');
+        var bRev = bRevWrap.firstChild;
+        if (!isReviewing(view.id)) {
+          bRev.title = 'AI 回顾这个会话的轨迹，起草记忆卡到待审区（人审后选领域入库）';
+          bRev.addEventListener('click', function () { startReview(view.id); });
+        }
+        barEl.appendChild(bRevWrap);
       }
       if (view.name === 'domain' || view.name === 'global') {
         var bAdd = document.createElement('button');
@@ -289,7 +301,7 @@ window.__ModuleLoader__.load({
           .filter(Boolean).join(' · ');
         html += '<div class="dshmb-scard" data-sid="' + esc(s.id) + '">' +
           '<div class="dshmb-scard-top"><span class="dshmb-sctitle">' + esc(s.title || s.id.slice(0, 8)) + '</span>' +
-          '<button class="dshmb-mini" type="button" data-op="review" data-sid="' + esc(s.id) + '">✨ 整理</button></div>' +
+          reviewBtnHtml(s.id, 'dshmb-mini') + '</div>' +
           '<div class="dshmb-scmeta">' + esc(meta) + '</div></div>';
       });
       if (sItems.length > CAP) {
@@ -448,6 +460,7 @@ window.__ModuleLoader__.load({
         reviewJob = j.job;
         reviewSessionId = sid;
         toast('AI 正在回顾会话…（可能 1-2 分钟）');
+        syncBar(); renderBody();   // 按钮立刻变「整理中…」
         pollReview(j.job);
       }).catch(function () { toast('请求失败'); });
     }
@@ -462,10 +475,12 @@ window.__ModuleLoader__.load({
         if (j.state === 'done') {
           toast(j.drafts > 0 ? ('整理完成：' + j.drafts + ' 条草稿待审') : '这次没有值得记的内容');
           if (view.name === 'session' && view.id === sid) { sessTab = 'cand'; renderBody(); }
+          else { syncBar(); renderBody(); }   // 卡片墙/其它视图也要恢复按钮
         } else {
           toast('整理失败：' + (j.error || ''));
+          syncBar(); renderBody();
         }
-      }).catch(function () { reviewJob = null; reviewSessionId = null; });
+      }).catch(function () { reviewJob = null; reviewSessionId = null; syncBar(); renderBody(); });
     }
 
     function cardOp(op, id, el) {
