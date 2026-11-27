@@ -9,8 +9,9 @@
     "./client": "./client.js",
     "./package.json": "./package.json"
   },
-  "description": "人审策展的 agent 记忆库：会话轨迹→AI起草→人审入库，会话库/全局库两级，memory_search 工具供 agent 按需检索。AI 绝不自主写入。",
+  "description": "人审策展的 agent 记忆库：领域/全局两级知识库，会话轨迹→AI起草→人审入库，memory_search 工具供 agent 按需检索。AI 绝不自主写入。",
   "license": "MIT",
+  "scripts": { "test": "node test/run.mjs" },
   "files": ["index.js", "client.js", "lib/", "cordis.patch.yml"],
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },

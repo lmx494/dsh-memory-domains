@@ -20,7 +20,7 @@ import { chat as llmChat } from './lib/llm.js'
 
 export const name = 'memory-book'
 export const version = '0.1.0'
-export const inject = ['tools', 'webServer']
+export const inject = ['tools', 'webServer', 'systemPrompt']
 
 const DEFAULTS = {
   enabled: true,
@@ -402,6 +402,34 @@ function renderHits(value) {
     (e.evidence ? `\n来源: ${e.evidence}` : '')).join('\n\n---\n\n')
 }
 
+/* ---- systemPrompt 注入：领域地图让 agent 知道"有哪些领域可搜" ---- */
+// 预算：领域数封顶 + 描述截断，总注入 < ~1.5KB；空库不注入。
+const PROMPT_MAX_DOMAINS = 15
+const PROMPT_DESC_CHARS = 60
+function renderMemoryPrompt() {
+  try {
+    const domains = store.listDomains(CURRENT.memoryDir)
+    const globalN = store.listMemories(CURRENT.memoryDir, 'global').filter(e => e.status !== 'archived').length
+    if (!domains.length && !globalN) return ''
+    const lines = [
+      '<dsh_memory_book>',
+      '用户策展的长期记忆库（memory_search 工具只读检索；AI 不会自动写入）。',
+    ]
+    if (domains.length) {
+      lines.push('领域地图（slug|名称：描述）：')
+      for (const d of domains.slice(0, PROMPT_MAX_DOMAINS)) {
+        lines.push(`- ${d.slug}|${d.name}：${String(d.desc || '').slice(0, PROMPT_DESC_CHARS)}`)
+      }
+      if (domains.length > PROMPT_MAX_DOMAINS) lines.push(`- …另有 ${domains.length - PROMPT_MAX_DOMAINS} 个领域`)
+    }
+    lines.push(`全局记忆 ${globalN} 条（跨领域通用）。`)
+    lines.push('用法：memory_search query="关键词"；scope=domain&domain=<slug> 精搜单领域，scope=all 全库。多词按 AND 匹配、标题权重最高。')
+    lines.push('未命中≠没有相关经验——可建议用户点「整理记忆」沉淀，或手动添加。')
+    lines.push('</dsh_memory_book>')
+    return lines.join('\n')
+  } catch { return '' }
+}
+
 /* ============================== apply ============================== */
 
 export function apply(ctx, config) {
@@ -424,6 +452,19 @@ export function apply(ctx, config) {
       throw e
     }
   }, 'memory-book: tool')
+
+  // systemPrompt 注入领域地图（fail-open：宿主没有该服务就跳过）
+  if (ctx.systemPrompt && typeof ctx.systemPrompt.section === 'function') {
+    try {
+      const disposeSP = ctx.systemPrompt.section({ name: 'memory-book:hint', order: 700, text: renderMemoryPrompt })
+      log('systemPrompt section registered')
+      if (typeof ctx.on === 'function') ctx.on('dispose', () => { try { disposeSP?.() } catch { /* ok */ } })
+    } catch (e) {
+      log('systemPrompt.section 失败 ' + String(e?.message || e).slice(0, 200))
+    }
+  } else {
+    log('systemPrompt 服务不可用，跳过领域地图注入')
+  }
 
   const routeObj = {
     kind: 'prefix', path: '/memory',

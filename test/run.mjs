@@ -1,0 +1,158 @@
+/**
+ * test/run.mjs — dsh-memory-book 离线测试（store + review 纯函数，不碰真实 ~/.dsh）
+ * 运行：node test/run.mjs   （或 npm test）
+ */
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import * as store from '../lib/store.js'
+import { parseDrafts, buildTrajectory, buildReviewPrompt } from '../lib/review.js'
+
+const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'dshmb-test-'))
+let pass = 0, fail = 0
+function t(name, fn) {
+  try { fn(); pass++; console.log('  ok', name) }
+  catch (e) { fail++; console.log('  FAIL', name, '—', e.message) }
+}
+const fresh = () => fs.rmSync(DIR, { recursive: true, force: true })
+
+/* ---------------- 领域注册表 ---------------- */
+t('addDomain: name/desc 必填', () => {
+  fresh()
+  assert.throws(() => store.addDomain(DIR, { name: '', desc: 'x' }), /名称/)
+  assert.throws(() => store.addDomain(DIR, { name: 'x', desc: '' }), /描述/)
+})
+t('addDomain: slug 生成与去重', () => {
+  fresh()
+  const d1 = store.addDomain(DIR, { name: '机器人控制', desc: '运动控制 PID' })
+  const d2 = store.addDomain(DIR, { name: '机器人控制', desc: '另一描述' })
+  assert.equal(d1.slug.includes('机器人'), true)
+  assert.notEqual(d1.slug, d2.slug)
+  assert.equal(store.getDomain(DIR, d1.slug).name, '机器人控制')
+})
+t('deleteDomain: 非空拒绝、空可删', () => {
+  fresh()
+  const d = store.addDomain(DIR, { name: 'd1', desc: 'x' })
+  assert.equal(store.deleteDomain(DIR, d.slug).ok, true)
+  const d2 = store.addDomain(DIR, { name: 'd2', desc: 'x' })
+  store.addMemory(DIR, { scope: 'domain', domain: d2.slug, title: 't', content: 'c' })
+  assert.equal(store.deleteDomain(DIR, d2.slug).ok, false)
+})
+
+/* ---------------- 记忆条目 ---------------- */
+t('addMemory: domain 必须存在', () => {
+  fresh()
+  assert.throws(() => store.addMemory(DIR, { scope: 'domain', domain: 'nope', title: 't', content: 'c' }), /不存在/)
+})
+t('acceptCandidate: 选领域/全局 + source_session 溯源', () => {
+  fresh()
+  const d = store.addDomain(DIR, { name: 'robotics', desc: 'x' })
+  store.addCandidate(DIR, 'sess1', { type: 'fact', title: 't', content: 'c', domain: d.slug })
+  const id = store.listCandidates(DIR, 'sess1')[0].id
+  const e = store.acceptCandidate(DIR, 'sess1', id, { scope: 'domain', domain: d.slug })
+  assert.equal(e.scope, 'domain'); assert.equal(e.domain, d.slug)
+  assert.equal(e.source_session, 'sess1')
+  // 无目标且草稿也没建议 → 抛错
+  store.addCandidate(DIR, 'sess1', { title: 't2', content: 'c2' })
+  const id2 = store.listCandidates(DIR, 'sess1')[0].id
+  assert.throws(() => store.acceptCandidate(DIR, 'sess1', id2, {}), /领域或全局/)
+  // 显式全局
+  const e2 = store.acceptCandidate(DIR, 'sess1', id2, { scope: 'global' })
+  assert.equal(e2.scope, 'global')
+})
+t('promoteToGlobal + all 检索去重', () => {
+  fresh()
+  const d = store.addDomain(DIR, { name: 'd', desc: 'x' })
+  const m = store.addMemory(DIR, { scope: 'domain', domain: d.slug, title: 'PID整定', content: '内容' })
+  store.promoteToGlobal(DIR, d.slug, m.id)
+  assert.equal(store.searchMemories(DIR, { query: 'PID整定' }).length, 1)          // all=1 全局版
+  assert.equal(store.searchMemories(DIR, { query: 'PID整定', scope: 'domain', domain: d.slug }).length, 1) // domain=1 原件
+  assert.equal(store.searchMemories(DIR, { query: 'PID整定', scope: 'global' }).length, 1)
+})
+t('updateMemory: 内容修改进 history，status 不进', () => {
+  fresh()
+  const d = store.addDomain(DIR, { name: 'd', desc: 'x' })
+  const m = store.addMemory(DIR, { scope: 'domain', domain: d.slug, title: '旧标题', content: '旧内容' })
+  const u = store.updateMemory(DIR, 'domain', d.slug, m.id, { title: '新标题' })
+  assert.equal(u.title, '新标题')
+  assert.equal(u.history.length, 1)
+  assert.equal(u.history[0].title, '旧标题')
+  assert.ok(u.updated_at)
+  const u2 = store.updateMemory(DIR, 'domain', d.slug, m.id, { status: 'archived' })
+  assert.equal(u2.history.length, 1)   // status 变化不产生快照
+})
+
+/* ---------------- 检索 ---------------- */
+t('searchMemories: 多词 AND + 部分回退', () => {
+  fresh()
+  const d = store.addDomain(DIR, { name: 'robotics', desc: 'x' })
+  store.addMemory(DIR, { scope: 'domain', domain: d.slug, title: 'PID参数整定', content: '先大Kp再调Ki，机器人关节用' })
+  store.addMemory(DIR, { scope: 'domain', domain: d.slug, title: '波特率', content: '115200 是 STM32 串口默认' })
+  store.addMemory(DIR, { scope: 'global', title: '通用习惯', content: '先读文档再动手' })
+  // AND：两个词都命中的只有第一条
+  const andHits = store.searchMemories(DIR, { query: 'PID 机器人' })
+  assert.equal(andHits.length, 1); assert.equal(andHits[0].title, 'PID参数整定')
+  // 部分回退：'PID 波特率' 无 AND 命中 → 回退命中部分词的两条
+  const part = store.searchMemories(DIR, { query: 'PID 波特率' })
+  assert.equal(part.length, 2)
+  // 标题权重：title 命中排前
+  const w = store.searchMemories(DIR, { query: 'PID' })
+  assert.equal(w[0].title, 'PID参数整定')
+  // scope=domain 只搜该领域
+  assert.equal(store.searchMemories(DIR, { query: '115200', scope: 'domain', domain: d.slug }).length, 1)
+})
+t('searchMemories: 空 query 返回全部（面板列表）', () => {
+  fresh()
+  const d = store.addDomain(DIR, { name: 'd', desc: 'x' })
+  store.addMemory(DIR, { scope: 'domain', domain: d.slug, title: 'a', content: 'c' })
+  store.addMemory(DIR, { scope: 'global', title: 'b', content: 'c' })
+  assert.equal(store.searchMemories(DIR, {}).length, 2)
+})
+
+/* ---------------- 迁移 ---------------- */
+t('migrateLegacy: 幂等 + domain 标签归领域/无标签进全局', () => {
+  fresh()
+  fs.mkdirSync(path.join(DIR, 'sessions'), { recursive: true })
+  fs.writeFileSync(path.join(DIR, 'sessions', 's1.jsonl'), [
+    JSON.stringify({ id: 'm1', type: 'fact', scope: 'session', session: 's1', domain: 'robotics', title: 'A', content: 'a', status: 'active' }),
+    JSON.stringify({ id: 'm2', type: 'fact', scope: 'session', session: 's1', title: 'B', content: 'b', status: 'active' }),
+  ].join('\n') + '\n')
+  assert.equal(store.migrateLegacy(DIR).migrated, 2)
+  assert.equal(store.migrateLegacy(DIR).migrated, 0)   // 幂等
+  const all = store.searchMemories(DIR, {})
+  assert.equal(all.length, 2)
+  assert.equal(all.find(e => e.title === 'A').scope, 'domain')
+  assert.equal(all.find(e => e.title === 'B').scope, 'global')
+  assert.equal(all.find(e => e.title === 'A').source_session, 's1')
+})
+
+/* ---------------- review ---------------- */
+t('parseDrafts: 容忍代码块/非法项/缺字段', () => {
+  const ok = parseDrafts('```json\n[{"type":"mistake","title":"t","content":"c","domain":"robotics"}]\n```')
+  assert.equal(ok.length, 1); assert.equal(ok[0].domain, 'robotics')
+  assert.equal(parseDrafts('[{"type":"bad","title":"t"}]').length, 0)      // 缺 content
+  assert.equal(parseDrafts('not json').length, 0)
+  assert.equal(parseDrafts('[{"type":"x","title":"t","content":"c"}]')[0].type, 'fact') // 非法 type 降级
+})
+t('buildTrajectory: 角色标签 + 截断', () => {
+  const msgs = [
+    { role: 'user', seq: 1, text: '你好' },
+    { role: 'assistant', seq: 2, text: 'a'.repeat(5000) },
+    { role: 'tool', seq: 3, text: 'cmd 输出' },
+  ]
+  const t = buildTrajectory(msgs, { perMsg: 100 })
+  assert.ok(t.includes('[用户 #1]'))
+  assert.ok(t.includes('[AI #2]'))
+  assert.ok(t.includes('[工具 #3]'))
+  assert.ok(t.includes('截断'))
+})
+t('buildReviewPrompt: 注入领域清单', () => {
+  const p = buildReviewPrompt('轨迹', '标题', [{ slug: 'robotics', name: '机器人', desc: '运动控制' }])
+  assert.ok(p.includes('robotics|机器人'))
+  assert.ok(p.includes('已有领域'))
+})
+
+console.log(`\n${pass} passed, ${fail} failed`)
+fs.rmSync(DIR, { recursive: true, force: true })
+process.exit(fail ? 1 : 0)
