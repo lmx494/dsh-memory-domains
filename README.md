@@ -74,7 +74,7 @@ dsh plugin --profile desktop add dsh-memory-domains
 也可以直接从 GitHub 源安装：
 
 ```cmd
-dsh plugin --profile desktop add github:lmx494/dsh-memory-book
+dsh plugin --profile desktop add github:lmx494/dsh-memory-domains
 ```
 
 **方式二：link 本地开发**
