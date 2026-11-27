@@ -42,7 +42,7 @@ client.js         前端半区：ModuleLoader bundle，零构建手写 React
 lib/
   ├── session-log.js  DSH 会话日志解码（多帧 zstd，含 tool/call+result 提取）
   ├── store.js        jsonl 存储：domains/global/candidates + 领域注册表 + 迁移 + 检索
-  ├── llm.js          DSH OpenAI 兼容网关调用（同 ai-dispatcher 通道）
+  ├── llm.js          OpenAI 兼容网关调用（dsh-our-free-model 内置 openai-gateway）
   └── review.js       轨迹→AI起草记忆卡（注入领域清单供归属建议）
 cordis.patch.yml   bundle patch：把插件插进 profile 名册 + 通用默认 config
 ```
@@ -92,7 +92,7 @@ DSH profile 的 `package.json` 加依赖并列入 `dsh.profile.bundles`：
 
 ## 配置
 
-`cordis.patch.yml` 只带通用默认值。**本机差异配置写到 `~/.dsh/memory-domains/settings.json`**（优先级最高、不进 git）：
+`cordis.patch.yml` 只带通用默认值。整理记忆走 **OpenAI 兼容网关**——默认对准 `dsh-our-free-model` 内置的 channel-pack openai-gateway（`127.0.0.1:8326`，模型池即该插件的模型）；也可指向任何 OpenAI 兼容端点。**本机差异配置写到 `~/.dsh/memory-domains/settings.json`**（优先级最高、不进 git）：
 
 ```json
 {

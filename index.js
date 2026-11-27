@@ -25,9 +25,11 @@ export const inject = ['tools', 'webServer', 'systemPrompt']
 const NEW_MEMORY_DIR = path.join(os.homedir(), '.dsh', 'memory-domains')
 const OLD_MEMORY_DIR = path.join(os.homedir(), '.dsh', 'memory-book')
 
+const GATEWAY_PORT = (() => { const p = parseInt(process.env.DSH_OPENAI_GATEWAY_PORT || '', 10); return p >= 1 && p <= 65535 ? p : 8326 })()
+
 const DEFAULTS = {
   enabled: true,
-  baseUrl: 'http://127.0.0.1:8326/v1',
+  baseUrl: `http://127.0.0.1:${GATEWAY_PORT}/v1`,   // dsh-our-free-model 内置 openai-gateway
   apiKeyFile: path.join(os.homedir(), '.dsh', 'openai-gateway', 'api-key'),
   apiKey: '',
   reviewModel: 'gpt-4o-mini',
