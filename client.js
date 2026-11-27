@@ -1,5 +1,5 @@
 /**
- * dsh-memory-book 客户端半边：记忆库面板（领域中心版）。
+ * dsh-memory-domains 客户端半边：记忆库面板（领域中心版）。
  *
  * 挂载点：conversation.composer.dock（输入框上方）+ sidebar.footer.action。
  * 视图结构：
@@ -325,7 +325,7 @@ window.__ModuleLoader__.load({
           : '<div class="dshmb-tip">' + (isGlobal
             ? '全局记忆库是空的——领域记忆里跨领域通用的条目，点「升级全局」进来；或点「＋添加」手动记。'
             : '这个领域还没有记忆。点「＋添加」手动记，或从会话「整理」后入库到这里。') + '</div>';
-      }).catch(function () { bodyEl.innerHTML = '<div class="dshmb-tip">无法连接插件后端——确认 dsh-memory-book 已启用。</div>'; });
+      }).catch(function () { bodyEl.innerHTML = '<div class="dshmb-tip">无法连接插件后端——确认 dsh-memory-domains 已启用。</div>'; });
     }
 
     function memCardHtml(e, loc) {
@@ -375,7 +375,7 @@ window.__ModuleLoader__.load({
         if (tip) tip.replaceWith(box); else bodyEl.appendChild(box);
       }).catch(function () {
         var tip = bodyEl.querySelector('.dshmb-tip');
-        if (tip) tip.textContent = '无法连接插件后端——确认 dsh-memory-book 已启用。';
+        if (tip) tip.textContent = '无法连接插件后端——确认 dsh-memory-domains 已启用。';
       });
     }
 
@@ -440,8 +440,8 @@ window.__ModuleLoader__.load({
           warmTries = 0;
         }
       }).catch(function () {
-        toast('无法连接插件后端——确认 dsh-memory-book 已启用。');
-        if (view.name === 'wall') bodyEl.innerHTML = '<div class="dshmb-tip">无法连接插件后端（/memory/api 无响应）。确认 dsh-memory-book 已启用并重启 DSH。</div>';
+        toast('无法连接插件后端——确认 dsh-memory-domains 已启用。');
+        if (view.name === 'wall') bodyEl.innerHTML = '<div class="dshmb-tip">无法连接插件后端（/memory/api 无响应）。确认 dsh-memory-domains 已启用并重启 DSH。</div>';
       });
     }
 

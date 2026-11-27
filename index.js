@@ -22,6 +22,9 @@ export const name = 'memory-book'
 export const version = '0.1.0'
 export const inject = ['tools', 'webServer', 'systemPrompt']
 
+const NEW_MEMORY_DIR = path.join(os.homedir(), '.dsh', 'memory-domains')
+const OLD_MEMORY_DIR = path.join(os.homedir(), '.dsh', 'memory-book')
+
 const DEFAULTS = {
   enabled: true,
   baseUrl: 'http://127.0.0.1:8326/v1',
@@ -29,8 +32,16 @@ const DEFAULTS = {
   apiKey: '',
   reviewModel: 'gpt-4o-mini',
   reviewTimeoutMs: 180_000,
-  memoryDir: '',                    // 空 → ~/.dsh/memory-book
+  memoryDir: '',                    // 空 → ~/.dsh/memory-domains（旧版 memory-book 自动迁移）
   sessionsDir: '',                  // 空 → ~/.dsh/sessions
+}
+
+// Node 不展开 ~，配置里写 ~/... 会静默读不到文件——这里统一展开
+function expandHome(p) {
+  const s = String(p || '')
+  if (s === '~') return os.homedir()
+  if (s.startsWith('~/') || s.startsWith('~\\')) return path.join(os.homedir(), s.slice(2))
+  return s
 }
 
 // cordis.patch.yml 里的 config 是随仓库分发的通用默认；
@@ -45,12 +56,20 @@ function loadLocalSettings(memoryDir) {
 
 function mergeConfig(raw = {}) {
   const cfg = { ...DEFAULTS, ...raw }
-  cfg.memoryDir = cfg.memoryDir || path.join(os.homedir(), '.dsh', 'memory-book')
-  cfg.sessionsDir = cfg.sessionsDir || sessionsRoot()
+  cfg.memoryDir = expandHome(cfg.memoryDir) || NEW_MEMORY_DIR
+  cfg.sessionsDir = expandHome(cfg.sessionsDir) || sessionsRoot()
+  // 一次性目录迁移：用默认新路径且旧目录还在、数据未搬过 → 整体 rename（settings.json 一起走）
+  if (cfg.memoryDir === NEW_MEMORY_DIR && !fs.existsSync(NEW_MEMORY_DIR) && fs.existsSync(OLD_MEMORY_DIR)) {
+    try { fs.renameSync(OLD_MEMORY_DIR, NEW_MEMORY_DIR); log(`memoryDir 迁移: ${OLD_MEMORY_DIR} → ${NEW_MEMORY_DIR}`) } catch (e) { log('memoryDir 迁移失败: ' + e.message) }
+  }
   const local = loadLocalSettings(cfg.memoryDir)
   for (const k of ['enabled', 'baseUrl', 'apiKeyFile', 'apiKey', 'reviewModel', 'reviewTimeoutMs', 'memoryDir', 'sessionsDir']) {
     if (local[k] !== undefined) cfg[k] = local[k]
   }
+  // settings.json 覆盖后同样要展开 ~
+  cfg.memoryDir = expandHome(cfg.memoryDir) || NEW_MEMORY_DIR
+  cfg.sessionsDir = expandHome(cfg.sessionsDir) || sessionsRoot()
+  cfg.apiKeyFile = expandHome(cfg.apiKeyFile)
   return cfg
 }
 
@@ -62,7 +81,7 @@ function finishJob(jobId, patch) {
   setTimeout(() => reviewJobs.delete(jobId), JOB_TTL_MS).unref?.()
 }
 
-const LOG_FILE = path.join(os.homedir(), '.dsh', '_local', 'memory-book.log')
+const LOG_FILE = path.join(os.homedir(), '.dsh', '_local', 'memory-domains.log')
 function log(msg) {
   try { fs.appendFileSync(LOG_FILE, new Date().toISOString() + ' ' + msg + '\n') } catch { /* ok */ }
 }
