@@ -2,11 +2,12 @@
  * @local/dsh-memory-book — 人审策展的 agent 记忆库（DSH 插件）
  *
  * 定位：管理"注入上下文的记忆"——AI 绝不自主写入，人点按钮才运行：
- *   整理记忆（读会话轨迹→AI起草→候选区）→ 人审 accept → 会话记忆库
- *   → 认为跨会话通用 → 手动"升级"进全局库
- * 读取侧：memory_search 工具让会话 agent 按需检索（只读，不写）。
+ *   整理记忆（读会话轨迹→AI起草→候选区）→ 人审 accept → 选领域或全局入库
+ *   → 领域记忆可手动"升级"进全局库（跨领域通用/精选）
+ * 存储：domains/<slug>.jsonl 分领域 + global.jsonl 全局 + candidates/ 草稿暂存。
+ * 读取侧：memory_search 工具让会话 agent 按需检索（只读，不写），结果附领域地图。
  *
- * 前端：conversation.composer.dock 按钮 → 记忆卡面板（会话库/全局库/待审）。
+ * 前端：conversation.composer.dock 按钮 → 记忆库面板（领域卡片墙/领域详情/全局库/会话来源）。
  * API：/memory/api/*（同源，client.js fetch）。
  */
 import fs from 'node:fs'
@@ -15,6 +16,7 @@ import path from 'node:path'
 import { sessionsRoot, listSessions, listSessionFiles, readSession, parseSession, decodeZstdFrames, metaCache } from './lib/session-log.js'
 import * as store from './lib/store.js'
 import { reviewSession } from './lib/review.js'
+import { chat as llmChat } from './lib/llm.js'
 
 export const name = 'memory-book'
 export const version = '0.1.0'
@@ -117,6 +119,12 @@ function readBody(req) {
   })
 }
 
+function domainList() {
+  return store.listDomains(CURRENT.memoryDir).map(d => ({
+    ...d, count: store.countDomainMemories(CURRENT.memoryDir, d.slug),
+  }))
+}
+
 const api = {
   // GET /api/sessions — 会话清单（秒回：标题走缓存，pending>0 表示后台还在预热）
   'GET /api/sessions': async () => ({
@@ -129,14 +137,61 @@ const api = {
     })),
   }),
 
-  // GET /api/memories?scope=session|global&session=<id>&archived=1
+  // ---- 领域 ----
+  'GET /api/domains': async () => ({ ok: true, domains: domainList() }),
+
+  'POST /api/domains': async (req) => {
+    const b = await readBody(req)
+    try {
+      return { ok: true, domain: store.addDomain(CURRENT.memoryDir, { name: b.name, desc: b.desc }) }
+    } catch (e) { return jsonErr(400, e.message) }
+  },
+
+  'POST /api/domains/update': async (req) => {
+    const b = await readBody(req)
+    const d = store.updateDomain(CURRENT.memoryDir, String(b.slug || ''), { name: b.name, desc: b.desc })
+    return d ? { ok: true, domain: d } : jsonErr(404, '领域不存在')
+  },
+
+  'POST /api/domains/delete': async (req) => {
+    const b = await readBody(req)
+    const r = store.deleteDomain(CURRENT.memoryDir, String(b.slug || ''))
+    return r.ok ? { ok: true } : jsonErr(400, r.error)
+  },
+
+  // POST /api/domains/draft {name, hint?} — AI 根据名称起草领域描述
+  'POST /api/domains/draft': async (req) => {
+    const b = await readBody(req)
+    const name = String(b.name || '').trim()
+    if (!name) return jsonErr(400, 'name required')
+    const hint = String(b.hint || b.desc || '').trim()
+    const text = await llmChat(CURRENT, CURRENT.reviewModel, [{
+      role: 'user',
+      content: [
+        '你是知识库策展员。为下面这个领域写一段简洁的描述（100~200字），供 AI 检索时判断"任务是否属于此领域"。',
+        '要求：说明这个领域覆盖什么、典型任务/关键词、不覆盖什么（防误召回）。只输出描述正文，不要标题。',
+        `领域名称：${name}`,
+        hint ? `补充说明：${hint}` : '',
+      ].filter(Boolean).join('\n'),
+    }], Math.min(CURRENT.reviewTimeoutMs, 60_000))
+    return { ok: true, desc: text.trim().slice(0, 500) }
+  },
+
+  // GET /api/memories?scope=domain&domain=<slug> | scope=global | scope=all&session=<sid>&archived=1
   'GET /api/memories': async (req, url) => {
-    const scope = url.searchParams.get('scope') === 'global' ? 'global' : 'session'
-    const session = url.searchParams.get('session') || ''
+    const scope = ['domain', 'global', 'all'].includes(url.searchParams.get('scope')) ? url.searchParams.get('scope') : 'all'
     const includeArchived = url.searchParams.get('archived') === '1'
-    const entries = store.listMemories(CURRENT.memoryDir, scope, session || undefined)
-      .filter(e => includeArchived || e.status !== 'archived')
-    return { ok: true, scope, session, entries }
+    const session = url.searchParams.get('session') || ''
+    let entries
+    if (scope === 'all' && session) {
+      entries = store.listBySourceSession(CURRENT.memoryDir, session)
+    } else {
+      entries = store.searchMemories(CURRENT.memoryDir, {
+        scope, domain: url.searchParams.get('domain') || '',
+        includeArchived, limit: 500,
+      })
+    }
+    return { ok: true, scope, entries: entries.filter(e => includeArchived || e.status !== 'archived') }
   },
 
   // GET /api/candidates?session=<id>
@@ -154,7 +209,7 @@ const api = {
     if (!data || !data.msgs.length) return jsonErr(404, '会话不存在或没有可读消息')
     const jobId = `job-${Date.now().toString(36)}`
     reviewJobs.set(jobId, { state: 'running', session, started: Date.now() })
-    reviewSession(CURRENT, data)
+    reviewSession(CURRENT, data, { domains: domainList() })
       .then(({ drafts }) => {
         for (const d of drafts) store.addCandidate(CURRENT.memoryDir, session, { ...d, source: `review:${session}` })
         finishJob(jobId, { state: 'done', drafts: drafts.length, error: '' })
@@ -175,11 +230,14 @@ const api = {
     return { ok: true, ...job }
   },
 
-  // POST /api/candidates/accept|reject {session, id}
+  // POST /api/candidates/accept {session, id, scope:'domain'|'global', domain?}
   'POST /api/candidates/accept': async (req) => {
     const b = await readBody(req)
-    const e = store.acceptCandidate(CURRENT.memoryDir, String(b.session || ''), String(b.id || ''))
-    return e ? { ok: true, entry: e } : jsonErr(404, '草稿不存在')
+    try {
+      const e = store.acceptCandidate(CURRENT.memoryDir, String(b.session || ''), String(b.id || ''),
+        { scope: b.scope, domain: b.domain })
+      return e ? { ok: true, entry: e } : jsonErr(404, '草稿不存在')
+    } catch (e2) { return jsonErr(400, e2.message) }
   },
   'POST /api/candidates/reject': async (req) => {
     const b = await readBody(req)
@@ -194,40 +252,42 @@ const api = {
     return e ? { ok: true, entry: e } : jsonErr(404, '草稿不存在')
   },
 
-  // POST /api/promote {session, id} — 会话条目升级全局
+  // POST /api/promote {domain, id} — 领域条目升级全局
   'POST /api/promote': async (req) => {
     const b = await readBody(req)
-    const e = store.promoteToGlobal(CURRENT.memoryDir, String(b.session || ''), String(b.id || ''))
+    const e = store.promoteToGlobal(CURRENT.memoryDir, String(b.domain || ''), String(b.id || ''))
     return e ? { ok: true, entry: e } : jsonErr(404, '条目不存在')
   },
 
-  // POST /api/archive {scope, session?, id, archived}
+  // POST /api/archive {scope, domain?, id, archived}
   'POST /api/archive': async (req) => {
     const b = await readBody(req)
-    const scope = b.scope === 'global' ? 'global' : 'session'
-    const e = store.updateMemory(CURRENT.memoryDir, scope, b.session, String(b.id || ''),
+    const scope = b.scope === 'global' ? 'global' : 'domain'
+    const e = store.updateMemory(CURRENT.memoryDir, scope, b.domain, String(b.id || ''),
       { status: b.archived === false ? 'active' : 'archived' })
     return e ? { ok: true, entry: e } : jsonErr(404, '条目不存在')
   },
 
-  // POST /api/delete {scope, session?, id}
+  // POST /api/delete {scope, domain?, id}
   'POST /api/delete': async (req) => {
     const b = await readBody(req)
-    const scope = b.scope === 'global' ? 'global' : 'session'
-    return store.deleteMemory(CURRENT.memoryDir, scope, b.session, String(b.id || ''))
+    const scope = b.scope === 'global' ? 'global' : 'domain'
+    return store.deleteMemory(CURRENT.memoryDir, scope, b.domain, String(b.id || ''))
       ? { ok: true } : jsonErr(404, '条目不存在')
   },
 
-  // POST /api/create {scope, session?, type, title, content, evidence?} — 手动记一张
+  // POST /api/create {scope:'domain'|'global', domain?, type, title, content, evidence?} — 手动记一张
   'POST /api/create': async (req) => {
     const b = await readBody(req)
     if (!b.title || !b.content) return jsonErr(400, 'title/content required')
-    const scope = b.scope === 'global' ? 'global' : 'session'
-    const e = store.addMemory(CURRENT.memoryDir, {
-      scope, session: b.session, type: b.type, title: b.title, content: b.content,
-      evidence: b.evidence, domain: b.domain, source: 'manual',
-    })
-    return { ok: true, entry: e }
+    const scope = b.scope === 'global' ? 'global' : 'domain'
+    try {
+      const e = store.addMemory(CURRENT.memoryDir, {
+        scope, domain: b.domain, type: b.type, title: b.title, content: b.content,
+        evidence: b.evidence, source: 'manual',
+      })
+      return { ok: true, entry: e }
+    } catch (e2) { return jsonErr(400, e2.message) }
   },
 }
 
@@ -272,6 +332,14 @@ const TOOL_OUTPUT_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['hits', 'note'],
   properties: {
     note: { type: 'string' },
+    domains: {
+      type: 'array',
+      items: {
+        type: 'object', additionalProperties: true,
+        required: ['slug', 'name', 'desc'],
+        properties: { slug: { type: 'string' }, name: { type: 'string' }, desc: { type: 'string' } },
+      },
+    },
     hits: {
       type: 'array',
       items: {
@@ -279,8 +347,8 @@ const TOOL_OUTPUT_SCHEMA = {
         required: ['id', 'type', 'scope', 'title', 'content'],
         properties: {
           id: { type: 'string' }, type: { type: 'string' }, scope: { type: 'string' },
-          session: { type: 'string' }, title: { type: 'string' }, content: { type: 'string' },
-          evidence: { type: 'string' }, domain: { type: 'string' }, source: { type: 'string' }, created_at: { type: 'string' },
+          domain: { type: 'string' }, title: { type: 'string' }, content: { type: 'string' },
+          evidence: { type: 'string' }, source: { type: 'string' }, created_at: { type: 'string' },
         },
       },
     },
@@ -289,15 +357,15 @@ const TOOL_OUTPUT_SCHEMA = {
 
 const TOOL = {
   name: 'memory_search',
-  description: '检索用户策展的记忆库（教训/事实/技能/偏好）。记忆由人审后入库；命中即有参考价值，未命中不代表没有相关经验。',
+  description: '检索用户策展的记忆库（教训/事实/技能/偏好），按领域组织。记忆由人审后入库；命中即有参考价值，未命中不代表没有相关经验。结果附领域地图（slug/名称/描述），可据此用 domain 参数精搜。',
   parameters: {
     type: 'object', additionalProperties: false,
     properties: {
       query: { type: 'string', description: '检索关键词（标题/正文/来源子串匹配）' },
-      scope: { type: 'string', description: "all(默认)|session|global" },
-      session: { type: 'string', description: '限定会话 id（scope=session 时有用）' },
+      scope: { type: 'string', description: 'all(默认，全部领域+全局)|domain(需配domain)|global' },
+      domain: { type: 'string', description: '领域 slug（scope=domain 时必填；见结果中的领域地图）' },
+      session: { type: 'string', description: '按来源会话 id 过滤（溯源）' },
       type: { type: 'string', description: 'mistake|fact|skill|pref' },
-      domain: { type: 'string', description: '领域标签过滤（如 robotics/stm32）；未标 domain 的通用条目始终命中' },
       limit: { type: 'number', description: '最多返回条数（默认10）' },
     },
     required: ['query'],
@@ -307,24 +375,30 @@ const TOOL = {
     render: (_args, value) => [{ type: 'text', text: renderHits(value) }],
   },
   async execute(args) {
+    const scope = ['domain', 'global', 'all'].includes(args.scope) ? args.scope : 'all'
     const hits = store.searchMemories(CURRENT.memoryDir, {
       query: String(args.query || ''),
-      scope: ['session', 'global', 'all'].includes(args.scope) ? args.scope : 'all',
+      scope,
+      domain: String(args.domain || ''),
       session: String(args.session || ''),
       type: String(args.type || ''),
-      domain: String(args.domain || ''),
       limit: Math.min(50, Math.max(1, Number(args.limit) || 10)),
     })
-    return { hits, note: hits.length ? '' : `记忆库无命中：query="${args.query}"。未命中≠没有相关经验——可建议用户整理记忆或手动记录` }
+    const domains = store.listDomains(CURRENT.memoryDir).map(d => ({ slug: d.slug, name: d.name, desc: d.desc }))
+    return { hits, domains, note: hits.length ? '' : `记忆库无命中：query="${args.query}"。未命中≠没有相关经验——可建议用户整理记忆或手动记录` }
   },
   presentCall: (args) => ({ card: 'generic', title: 'memory_search', rawInput: { query: String(args.query ?? '').slice(0, 120) } }),
 }
 
 function renderHits(value) {
   const hits = Array.isArray(value?.hits) ? value.hits : []
-  if (!hits.length) return `（${value?.note || '记忆库无命中'}）`
-  return hits.map(e =>
-    `[${store.TYPE_LABEL[e.type] || e.type}${e.scope === 'global' ? '/全局' : ''}${e.domain ? '/' + e.domain : ''}] ${e.title}\n${e.content}` +
+  const domains = Array.isArray(value?.domains) ? value.domains : []
+  const head = domains.length
+    ? `领域地图：${domains.map(d => `${d.name}(${d.slug})—${String(d.desc || '').slice(0, 60)}`).join('；')}\n\n`
+    : ''
+  if (!hits.length) return head + `（${value?.note || '记忆库无命中'}）`
+  return head + hits.map(e =>
+    `[${store.TYPE_LABEL[e.type] || e.type}${e.scope === 'global' ? '/全局' : e.domain ? '/' + e.domain : ''}] ${e.title}\n${e.content}` +
     (e.evidence ? `\n来源: ${e.evidence}` : '')).join('\n\n---\n\n')
 }
 
@@ -336,6 +410,8 @@ export function apply(ctx, config) {
   if (!cfg.enabled) { log('disabled by config'); return }
   log(`apply: memoryDir=${cfg.memoryDir} sessionsDir=${cfg.sessionsDir}`)
   fs.mkdirSync(cfg.memoryDir, { recursive: true })
+  const mig = store.migrateLegacy(cfg.memoryDir)
+  if (mig.migrated) log(`migrateLegacy: ${mig.migrated} 条存量记忆已迁移`)
   primeMeta()
   warmSessionMeta().then(() => log('warmSessionMeta done')).catch(e => log('warmSessionMeta error ' + String(e).slice(0, 200)))
   ctx.effect(() => {
