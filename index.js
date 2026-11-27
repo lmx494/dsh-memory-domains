@@ -1,5 +1,5 @@
 /**
- * @local/dsh-memory-book — 人审策展的 agent 记忆库（DSH 插件）
+ * dsh-memory-domains — 人审策展的 agent 记忆库（DSH 插件）
  *
  * 定位：管理"注入上下文的记忆"——AI 绝不自主写入，人点按钮才运行：
  *   整理记忆（读会话轨迹→AI起草→候选区）→ 人审 accept → 选领域或全局入库

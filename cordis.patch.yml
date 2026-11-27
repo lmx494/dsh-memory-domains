@@ -3,7 +3,7 @@
 # 请写到 ~/.dsh/memory-book/settings.json，优先级高于这里且不进 git。
 - insert:
     - id: memory-book
-      name: '@local/dsh-memory-book'
+      name: 'dsh-memory-domains'
       config:
         enabled: true
         # 以下均可省略走代码默认值：

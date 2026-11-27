@@ -10,7 +10,7 @@
  * 纪律：fail-open；浮层挂 document.body；主题变量着色；AI 只在点按钮时运行。
  */
 window.__ModuleLoader__.load({
-  id: '@local/dsh-memory-book',
+  id: 'dsh-memory-domains',
   factory: function (require) {
     var module = { exports: {} };
     var React = require('react');

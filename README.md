@@ -63,24 +63,30 @@ settings.json             本机覆盖配置（不进 git，见下）
 
 ## 安装
 
-**方式一：dshmarket / dsh plugin（推荐）**
+**方式一：dshmarket 市场 / dsh plugin（推荐）**
+
+插件已发布 npm 并收录进社区目录。在 App 的 **Settings → Plugins → Discover** 搜 `dsh-memory-domains` 一键安装；或命令行：
 
 ```cmd
-dsh plugin --profile desktop add github:<owner>/dsh-memory-book
+dsh plugin --profile desktop add dsh-memory-domains
 ```
 
-或在 App 的 Settings → Plugins 里通过市场安装。仓库需为 public。
+也可以直接从 GitHub 源安装：
+
+```cmd
+dsh plugin --profile desktop add github:lmx494/dsh-memory-book
+```
 
 **方式二：link 本地开发**
 
 DSH profile 的 `package.json` 加依赖并列入 `dsh.profile.bundles`：
 
 ```json
-"dependencies": { "@local/dsh-memory-book": "link:<本仓库路径>" },
-"dsh": { "profile": { "bundles": ["@local/dsh-memory-book"] } }
+"dependencies": { "dsh-memory-domains": "link:<本仓库路径>" },
+"dsh": { "profile": { "bundles": ["dsh-memory-domains"] } }
 ```
 
-并在 `node_modules/@local/` 建 junction/symlink 指向本目录。重启 DSH 后输入框上方出现「🧠 记忆库」。
+并在 `node_modules/` 建 junction/symlink 指向本目录。重启 DSH 后输入框上方出现「🧠 记忆库」。
 
 ## 配置
 
