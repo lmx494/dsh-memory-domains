@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.4] - 2026-11-28
+
+### Fixed
+
+- **表单被自动刷新销毁**：会话预热期间 `refreshSessions` 每 6s `renderBody` 重建卡片墙，新建/编辑领域表单打字到一半被清掉；自动轮询（sessions/domains）与卡片墙搜索框在检测到 `.dshmb-form`/`.dshmb-disc` 瞬态 UI 时跳过重渲染，数据照常更新
+- **`renderMemories` 异步回包杀表单**：进领域后 fetch 未返回时打开「＋添加」，回包 `innerHTML` 重写把表单清掉；改 `setBodyHtml` 先摘出瞬态节点写完插回
+
 ## [0.2.3] - 2026-11-28
 
 ### Fixed

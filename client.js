@@ -188,7 +188,7 @@ window.__ModuleLoader__.load({
         inp.className = 'dshmb-search';
         inp.placeholder = '搜索领域 / 会话…';
         inp.value = query;
-        inp.addEventListener('input', function () { query = inp.value; renderBody(); });
+        inp.addEventListener('input', function () { query = inp.value; if (!hasTransientUI()) renderBody(); });
         barEl.appendChild(inp);
         var cnt = document.createElement('span');
         cnt.className = 'dshmb-count';
@@ -326,18 +326,25 @@ window.__ModuleLoader__.load({
 
     /* ---- 领域 / 全局 / 会话来源 详情 ---- */
 
+    // innerHTML 重写会杀掉表单/发现卡——先摘出瞬态节点，写完插回最前
+    function setBodyHtml(html) {
+      var transient = bodyEl.querySelector('.dshmb-form, .dshmb-disc');
+      bodyEl.innerHTML = html;
+      if (transient) bodyEl.insertBefore(transient, bodyEl.firstChild);
+    }
+
     function renderMemories(loc) {
       var isGlobal = loc.scope === 'global';
       bodyEl.innerHTML = '<div class="dshmb-tip">加载中…</div>';
       var url = API + '/memories?scope=' + loc.scope + (loc.domain ? '&domain=' + encodeURIComponent(loc.domain) : '') + '&archived=1';
       api(url).then(function (j) {
-        if (!j.ok) { bodyEl.innerHTML = '<div class="dshmb-tip">加载失败：' + esc(j.error || '') + '</div>'; return; }
+        if (!j.ok) { setBodyHtml('<div class="dshmb-tip">加载失败：' + esc(j.error || '') + '</div>'); return; }
         var entries = j.entries || [];
-        bodyEl.innerHTML = entries.length ? entries.map(function (e) { return memCardHtml(e, loc); }).join('')
+        setBodyHtml(entries.length ? entries.map(function (e) { return memCardHtml(e, loc); }).join('')
           : '<div class="dshmb-tip">' + (isGlobal
             ? '全局记忆库是空的——领域记忆里跨领域通用的条目，点「升级全局」进来；或点「＋添加」手动记。'
-            : '这个领域还没有记忆。点「＋添加」手动记，或从会话「整理」后入库到这里。') + '</div>';
-      }).catch(function () { bodyEl.innerHTML = '<div class="dshmb-tip">无法连接插件后端——确认 dsh-memory-domains 已启用。</div>'; });
+            : '这个领域还没有记忆。点「＋添加」手动记，或从会话「整理」后入库到这里。') + '</div>');
+      }).catch(function () { setBodyHtml('<div class="dshmb-tip">无法连接插件后端——确认 dsh-memory-domains 已启用。</div>'); });
     }
 
     function memCardHtml(e, loc) {
@@ -443,15 +450,22 @@ window.__ModuleLoader__.load({
 
     /* ------------------------------------------------------------ 动作 */
 
+    // 面板上有"瞬态 UI"（新建/编辑表单、发现结果卡）时，自动轮询不许重渲染——
+    // renderBody 会清掉 bodyEl 把表单一起销毁（新建领域打字被打断的坑）。
+    // 数据照常进内存，表单关闭后的下一次交互自然带上新数据。
+    function hasTransientUI() {
+      return !!(bodyEl && bodyEl.querySelector('.dshmb-form, .dshmb-disc'));
+    }
+
     function refreshSessions() {
       api(API + '/sessions').then(function (j) {
         if (!j || !j.ok) {
           toast('会话列表加载失败：' + ((j && j.error) || ''));
-          if (view.name === 'wall') bodyEl.innerHTML = '<div class="dshmb-tip">会话列表加载失败：' + esc((j && j.error) || '接口无响应') + '</div>';
+          if (view.name === 'wall' && !hasTransientUI()) bodyEl.innerHTML = '<div class="dshmb-tip">会话列表加载失败：' + esc((j && j.error) || '接口无响应') + '</div>';
           return;
         }
         sessions = j.sessions || [];
-        if (view.name === 'wall') renderBody();
+        if (view.name === 'wall' && !hasTransientUI()) renderBody();
         // 后台还在预热标题时，隔几秒再拉一次让标题渐进出现（最多 8 次）
         if ((j.pending || 0) > 0 && warmTries < 8 && view.name === 'wall') {
           warmTries++;
@@ -468,7 +482,7 @@ window.__ModuleLoader__.load({
     function refreshDomains() {
       api(API + '/domains').then(function (j) {
         if (j && j.ok) domains = j.domains || [];
-        if (view.name === 'wall') renderBody();
+        if (view.name === 'wall' && !hasTransientUI()) renderBody();
       }).catch(function () { /* 静默：领域列表失败不挡会话 */ });
     }
 
