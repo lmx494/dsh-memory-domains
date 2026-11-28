@@ -78,6 +78,10 @@ function mergeConfig(raw = {}) {
 }
 
 let CURRENT = mergeConfig({})
+// 【取舍】job 状态只存内存：重启即丢，客户端重试 5 次后放弃并提示——
+// 整理草稿最终落盘在 candidates/*.jsonl，job 本身只是进度指示器，不值得持久化；
+// 代价是"重启后查不到进行中的 job"，但草稿数据不受影响。TTL 双层：完成后 10min 清理，
+// running 超过 reviewTimeoutMs+60s 由兜底定时器强制 error（客户端不轮询也不泄漏）。
 const reviewJobs = new Map()   // jobId → {state, session, drafts, error, started}
 const JOB_TTL_MS = 10 * 60 * 1000   // 完成的 job 留 10 分钟供前端轮询，然后清理
 function finishJob(jobId, patch) {
@@ -357,7 +361,9 @@ function jsonErr(code, error) { return { ok: false, error, _code: code } }
 
 /* ---- 本机 API 防浏览器跨站调用（记忆投毒/删除是核心威胁）----
  * 浏览器跨域请求必带 Origin 且伪造不了；非浏览器本机客户端不带 Origin（本机已可信）。
- * Host 必须是 loopback——防 DNS rebinding 把 attacker.com 解析到 127.0.0.1。 */
+ * Host 必须是 loopback——防 DNS rebinding 把 attacker.com 解析到 127.0.0.1。
+ * 【取舍】这套防护只挡"浏览器作为攻击跳板"的场景；本机任意进程本来就能读写
+ * memoryDir 下的文件，API 层不再做更强的认证——加了也防不住同机恶意进程，纯属成本。 */
 const HOST_RE = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i
 function hostAllowed(req) { return HOST_RE.test(String(req.headers?.host || '')) }
 function originOk(req) {
@@ -465,7 +471,9 @@ function renderHits(value) {
 }
 
 /* ---- systemPrompt 注入：领域地图让 agent 知道"有哪些领域可搜" ---- */
-// 预算：领域数封顶 + 描述截断，总注入 < ~1.5KB；空库不注入。
+// 【取舍】注入的是"地图"不是"内容"：只给 slug/名称/截断描述（总预算 <1.5KB），
+// 记忆正文一律走 memory_search 按需拉——system prompt 是每轮都付费的上下文，
+// 把几百条记忆全注入既贵又稀释注意力；领域数封顶 15 防领域爆炸挤爆 prompt。
 const PROMPT_MAX_DOMAINS = 15
 const PROMPT_DESC_CHARS = 60
 function renderMemoryPrompt() {
@@ -535,6 +543,8 @@ export function apply(ctx, config) {
       log('raw url: ' + req.url)
       // 确定性前缀剥离：宿主可能把前缀路由挂在 /api/ 命名空间下（/api/memory/api/x）、
       // 直给（/memory/api/x）、或剥净（/api/x、/x）——按已知前缀逐层去掉，而不是取最后一段。
+      // 【取舍】这段是"防御宿主路由行为不一致"的脏代码——宿主若统一挂载方式，这里可简化成
+      // 固定剥一层；保留它是因为观察到实际部署里两种挂法都出现过，错了表现为全部 API 404 很难查。
       let pathname = u.pathname.replace(/^\/api(?=\/)/, '').replace(/^\/memory(?=\/|$)/, '') || '/'
       if (!pathname.startsWith('/api')) pathname = '/api' + (pathname === '/' ? '' : pathname)
       await handleApi(req, res, pathname === '/' ? '/api' : pathname, u.search)

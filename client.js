@@ -116,6 +116,10 @@ window.__ModuleLoader__.load({
 
     var rootEl = null, panelEl = null, barEl = null, bodyEl = null, toastEl = null;
     var openFlag = false;
+    // 【取舍】view/pickState/reviewJob 都是模块级 JS 变量而非 React state——
+    // 面板是手写 DOM 不是 React 树，整套用原生事件+innerHTML 重渲染；
+    // 代价是状态与 DOM 可能短暂不同步（所以处处 renderBody() 收口），
+    // 收益是零构建、零依赖、和 DSH ModuleLoader 机制完全解耦。
     var view = { name: 'wall' };            // wall | domain{slug} | global | session{id}
     var sessTab = 'mem';                    // session 视图内：mem | cand
     var query = '';
@@ -486,7 +490,8 @@ window.__ModuleLoader__.load({
       clearTimeout(reviewTimer);
       api(API + '/review/status?job=' + encodeURIComponent(job)).then(function (j) {
         if (!j || !j.ok) {
-          // job 可能被 TTL 清掉/宿主重启/瞬时抖动——重试几次再放弃，且放弃时必须重渲染
+          // job 可能被 TTL 清掉/宿主重启/瞬时抖动——重试 5 次（~10s）再放弃，
+          // 且放弃时必须 syncBar+renderBody，否则按钮永远卡「整理中」（0.2.1 修过的坑）
           pollReview.fails = (pollReview.fails || 0) + 1;
           if (pollReview.fails < 5) { reviewTimer = setTimeout(function () { pollReview(job); }, 2000); return; }
           pollReview.fails = 0;
@@ -557,7 +562,10 @@ window.__ModuleLoader__.load({
       }).catch(function () { toast('请求失败'); });
     }
 
-    /* ---- GitHub 项目发现 ---- */
+    /* ---- GitHub 项目发现 ----
+     * 【取舍】结果卡片是"一次性"的：renderBody() 会清掉 bodyEl，切视图/刷新即消失，
+     * 不做持久化——发现结果时效性强（star 数、repo 状态会变），存下来只会误导；
+     * 想留的项目让用户自己 star/clone，插件不做"收藏"功能（那是另一个产品的事）。 */
 
     function runDiscover(slug) {
       if (!slug) return;
