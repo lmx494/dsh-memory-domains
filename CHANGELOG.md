@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.3] - 2026-11-28
+
+### Fixed
+
+- **新会话标题不预热**：`warmSessionMeta` 只在启动跑一次，运行期新会话永远进不了缓存、列表一直显示 id 前缀；`GET /api/sessions` 在 pending>0 时自愈补预热（幂等+防重入），并按 mtime 倒序
+- **review 去重顺序**：重复 POST 先查重再解压轨迹，不再白跑 IO
+- **updateMemory 补齐校验**：type 枚举过滤、title/content/evidence 截断、status 归一——与 addMemory 同规格
+- **distillQueries JSON 提取**：贪婪正则改首个无嵌套括号组，防 `'["a"] 说明 [b]'` 误配
+
 ## [0.2.2] - 2026-11-28
 
 ### Fixed

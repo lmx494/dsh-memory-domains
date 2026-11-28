@@ -101,9 +101,13 @@ function flushMeta() {
   try { fs.writeFileSync(metaFile(), JSON.stringify(Object.fromEntries(metaCache))) } catch { /* ok */ }
 }
 
+let warming = false
 async function warmSessionMeta() {
-  // 最近的会话优先预热；每 25 个落盘一次，进程中途死掉不丢已完成的进度
-  const files = listSessionFiles(CURRENT.sessionsDir).sort((a, b) => b.mtime - a.mtime)
+  if (warming) return
+  warming = true
+  try {
+    // 最近的会话优先预热；每 25 个落盘一次，进程中途死掉不丢已完成的进度
+    const files = listSessionFiles(CURRENT.sessionsDir).sort((a, b) => b.mtime - a.mtime)
   let dirty = false, sinceFlush = 0
   for (const f of files) {
     const cur = metaCache.get(f.id)
@@ -117,6 +121,7 @@ async function warmSessionMeta() {
     await new Promise(r => setImmediate(r))   // 让出事件循环，不阻塞 API
   }
   if (dirty) flushMeta()
+  } finally { warming = false }
 }
 
 function sessionsPending() {
@@ -152,7 +157,10 @@ function domainList() {
 
 const api = {
   // GET /api/sessions — 会话清单（秒回：标题走缓存，pending>0 表示后台还在预热）
-  'GET /api/sessions': async () => ({
+  'GET /api/sessions': async () => {
+    // 预热只在 apply 跑一次；运行期新会话靠这里自愈（pending>0 时补一轮，幂等+防重入）
+    if (sessionsPending() > 0) warmSessionMeta().catch(() => {})
+    return {
     ok: true,
     pending: sessionsPending(),
     sessions: listSessions(CURRENT.sessionsDir, { parseTitles: false }).map(s => ({
@@ -160,7 +168,8 @@ const api = {
       cwd: s.cwd ? String(s.cwd).split(/[\\/]/).pop() : '',   // 只回 basename，不泄整机路径
       ws: s.ws, mtime: s.mtime, msgs: s.msgs,
     })),
-  }),
+    }
+  },
 
   // ---- 领域 ----
   'GET /api/domains': async () => ({ ok: true, domains: domainList() }),
@@ -230,11 +239,12 @@ const api = {
     const body = await readBody(req)
     const session = String(body.session || '').trim()
     if (!session) return jsonErr(400, 'session required')
-    const data = readSession(CURRENT.sessionsDir, session)
-    if (!data || !data.msgs.length) return jsonErr(404, '会话不存在或没有可读消息')
-    // 同一会话只允许一个 running job——绕过 UI 直连 API 也不会产出重复草稿
+    // 同一会话只允许一个 running job——绕过 UI 直连 API 也不会产出重复草稿；
+    // 先查重再解压轨迹，重复请求不白跑 IO
     const dup = [...reviewJobs.entries()].find(([, j]) => j.session === session && j.state === 'running')
     if (dup) return { ok: true, job: dup[0], deduped: true }
+    const data = readSession(CURRENT.sessionsDir, session)
+    if (!data || !data.msgs.length) return jsonErr(404, '会话不存在或没有可读消息')
     const jobId = `job-${Date.now().toString(36)}`
     reviewJobs.set(jobId, { id: jobId, state: 'running', session, started: Date.now() })
     // running 态兜底 TTL：客户端不轮询（关面板等）时 job 也不能在 Map 里永久滞留
