@@ -63,7 +63,7 @@ window.__ModuleLoader__.load({
       ".dshmb-dcard.add{border-style:dashed;align-items:center;justify-content:center;color:var(--dsw-alias-label-tertiary,#5b7288);min-height:64px}",
       ".dshmb-dname{font-weight:600;font-size:13px;word-break:break-word}",
       ".dshmb-ddesc{font-size:11px;color:var(--dsw-alias-label-secondary,#3d5470);margin-top:4px;line-height:1.5;",
-      "display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:all;overflow:hidden;word-break:break-word}",
+      "display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}",
       ".dshmb-dfoot{margin-top:auto;padding-top:6px;font-size:11px;color:var(--dsw-alias-label-tertiary,#5b7288)}",
       ".dshmb-scards{display:flex;flex-direction:column;gap:8px;padding-top:2px}",
       ".dshmb-scard{border:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.1));border-radius:10px;padding:10px 12px;cursor:pointer;",
@@ -366,12 +366,20 @@ window.__ModuleLoader__.load({
         '无法连接插件后端——确认 dsh-memory-domains 已启用。');
     }
 
+    // 类型/优先级徽章：memCardHtml 与 candCardHtml 共用（后者类型徽章带"·草稿"后缀）
+    function typeBadge(e, suffix) {
+      return '<span class="dshmb-badge' + (e.type === 'mistake' ? ' m' : '') + '">' + (TYPE_LABEL[e.type] || e.type) + (suffix || '') + '</span>';
+    }
+    function prioBadge(e) {
+      return e.priority === 'high' ? '<span class="dshmb-badge p">★高</span>' : '';
+    }
+
     function memCardHtml(e, loc) {
-      var badge = '<span class="dshmb-badge' + (e.type === 'mistake' ? ' m' : '') + '">' + (TYPE_LABEL[e.type] || e.type) + '</span>';
+      var badge = typeBadge(e);
       if (e.scope === 'global') badge += '<span class="dshmb-badge g">全局</span>';
       else if (e.domain) badge += '<span class="dshmb-badge d">' + esc(domainName(e.domain)) + '</span>';
       if (e.status === 'archived') badge += '<span class="dshmb-badge">已归档</span>';
-      if (e.priority === 'high') badge += '<span class="dshmb-badge p">★高</span>';
+      badge += prioBadge(e);
       var ops = '';
       if (e.scope === 'domain' && e.status !== 'archived') {
         ops += '<button class="dshmb-mini" data-op="promote" data-id="' + esc(e.id) + '" data-domain="' + esc(e.domain) + '">升级全局</button>';
@@ -398,12 +406,8 @@ window.__ModuleLoader__.load({
       var tabs = '<div class="dshmb-tabs" style="margin:0 0 4px">' +
         '<span class="dshmb-tab' + (sessTab === 'mem' ? ' on' : '') + '" data-stab="mem">本会话记忆</span>' +
         '<span class="dshmb-tab' + (sessTab === 'cand' ? ' on' : '') + '" data-stab="cand">待审草稿</span></div>';
-      if (sessTab === 'cand') {
-        bodyEl.innerHTML = tabs;
-        renderCandidatesInto(bodyEl);
-        return;
-      }
       bodyEl.innerHTML = tabs;
+      if (sessTab === 'cand') { renderCandidatesInto(bodyEl); return; }
       fetchInto(bodyEl, API + '/memories?scope=all&session=' + encodeURIComponent(view.id) + '&archived=1',
         function (j) {
           var entries = j.entries || [];
@@ -416,9 +420,9 @@ window.__ModuleLoader__.load({
     function candCardHtml(e) {
       var dd = e.domain ? domainBySlug(e.domain) : null;
       var sug = dd ? dd.name : '';
-      var badge = '<span class="dshmb-badge' + (e.type === 'mistake' ? ' m' : '') + '">' + (TYPE_LABEL[e.type] || e.type) + '·草稿</span>';
+      var badge = typeBadge(e, '·草稿');
       if (e.domain) badge += '<span class="dshmb-badge d">建议:' + esc(sug || e.domain) + '</span>';
-      if (e.priority === 'high') badge += '<span class="dshmb-badge p">★高</span>';
+      badge += prioBadge(e);
       var picking = pickState && pickState.id === e.id;
       var ops = picking
         ? ''
@@ -603,14 +607,12 @@ window.__ModuleLoader__.load({
       box.innerHTML = '<div class="dshmb-tip" style="padding:8px">🔍 AI 正在蒸馏检索词并搜索 GitHub…（约 10-30 秒）</div>';
       bodyEl.insertBefore(box, bodyEl.firstChild);
       post(API + '/discover', { domain: slug }).then(function (j) {
-        discBusy = false;
         if (view.name !== 'domain' || view.slug !== slug) { box.remove(); return; }
         if (!j.ok) { box.innerHTML = '<div class="dshmb-tip" style="padding:8px">发现失败：' + esc(j.error || '') + '</div>'; return; }
         box.innerHTML = discoverHtml(j);
       }).catch(function () {
-        discBusy = false;
         if (box.parentNode) box.innerHTML = '<div class="dshmb-tip" style="padding:8px">请求失败</div>';
-      });
+      }).finally(function () { discBusy = false; });
     }
 
     function discoverHtml(j) {

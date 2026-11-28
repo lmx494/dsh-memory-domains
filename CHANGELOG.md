@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.2.8] - 2026-11-28
+
+### Fixed
+
+- **CSS 非法值**：`.dshmb-ddesc` 的 `-webkit-box-orient:all` → `vertical`（非法值会被丢弃，靠默认值侥幸工作，显式写对）
+
+### Changed
+
+- `typeBadge`/`prioBadge` 抽出共用（memCardHtml/candCardHtml 徽章拼接去重）；`renderSessionView` 合并重复的 tabs 赋值；`runDiscover` 的 `discBusy` 复位改 `.finally`
+
 ## [0.2.7] - 2026-11-28
 
 ### Fixed
