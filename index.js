@@ -21,7 +21,7 @@ import { discover } from './lib/github.js'
 
 export const name = 'memory-book'
 // 与 package.json version 保持同步（cordis 展示用；改版本时两边都要动）
-export const version = '0.2.6'
+export const version = '0.2.7'
 export const inject = ['tools', 'webServer', 'systemPrompt']
 
 const NEW_MEMORY_DIR = path.join(os.homedir(), '.dsh', 'memory-domains')
@@ -158,6 +158,8 @@ function readBody(req) {
     req.on('data', c => { data += c; if (data.length > 1_000_000) req.destroy() })
     req.on('end', () => { try { resolve(data ? JSON.parse(data) : {}) } catch (e) { reject(e) } })
     req.on('error', reject)
+    // 超限 destroy 后 end/error 都可能不再触发——close 兜底，否则 Promise 永不 settle、请求挂死
+    req.on('close', () => reject(new Error('request aborted')))
   })
 }
 
@@ -244,10 +246,10 @@ const api = {
   },
 
   // GET /api/candidates?session=<id>
-  'GET /api/candidates': async (req, url) => ({
-    ok: true, session: url.searchParams.get('session') || '',
-    entries: store.listCandidates(CURRENT.memoryDir, url.searchParams.get('session') || ''),
-  }),
+  'GET /api/candidates': async (req, url) => {
+    const session = url.searchParams.get('session') || ''
+    return { ok: true, session, entries: store.listCandidates(CURRENT.memoryDir, session) }
+  },
 
   // POST /api/review {session} — 异步整理：解轨迹→AI起草→候选区
   'POST /api/review': async (req) => {

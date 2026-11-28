@@ -204,7 +204,7 @@ window.__ModuleLoader__.load({
         barEl.appendChild(cnt);
         return;
       }
-      barEl.appendChild(mkBtn('dshmb-act', '← 返回', '', function () { view = { name: 'wall' }; pickState = null; syncBar(); renderBody(); }));
+      barEl.appendChild(mkBtn('dshmb-act', '← 返回', '', function () { view = { name: 'wall' }; pickState = null; dropTopForms(); syncBar(); renderBody(); }));
 
       var ttl = document.createElement('span');
       ttl.className = 'dshmb-vtitle';
@@ -245,11 +245,31 @@ window.__ModuleLoader__.load({
     /* ------------------------------------------------------------ 渲染 */
 
     function renderBody() {
+      // 【取舍】表单里是用户输入，任何重渲染都不许杀：先摘出顶层 .dshmb-form，
+      // 渲染完倒序插回最前（保持原有上下顺序）。卡片内嵌的候选编辑表单不保留——
+      // 它绑定的卡片本身会被重建，摘出来反而错位。hasTransientUI 守卫仍保留，
+      // 但它只是"防抖动"优化（避免打字时卡片重排），不再是正确性依赖。
+      var keep = [];
+      if (bodyEl) {
+        bodyEl.querySelectorAll('.dshmb-form').forEach(function (f) {
+          if (f.parentNode === bodyEl) keep.push(f);
+        });
+      }
       bodyEl.innerHTML = '';
-      if (view.name === 'wall') { renderWall(); return; }
-      if (view.name === 'global') { renderMemories({ scope: 'global' }); return; }
-      if (view.name === 'domain') { renderMemories({ scope: 'domain', domain: view.slug }); return; }
-      renderSessionView();
+      if (view.name === 'wall') { renderWall(); }
+      else if (view.name === 'global') { renderMemories({ scope: 'global' }); }
+      else if (view.name === 'domain') { renderMemories({ scope: 'domain', domain: view.slug }); }
+      else { renderSessionView(); }
+      for (var i = keep.length - 1; i >= 0; i--) bodyEl.insertBefore(keep[i], bodyEl.firstChild);
+    }
+
+    // 显式导航离开上下文时丢弃顶层表单——表单属于创建它的视图，
+    // 留着会在别的视图里"错位提交"（数据不错但用户会困惑）。
+    function dropTopForms() {
+      if (!bodyEl) return;
+      bodyEl.querySelectorAll('.dshmb-form').forEach(function (f) {
+        if (f.parentNode === bodyEl) f.remove();
+      });
     }
 
     /* ---- 卡片墙 ---- */
@@ -440,9 +460,9 @@ window.__ModuleLoader__.load({
 
     /* ------------------------------------------------------------ 动作 */
 
-    // 面板上有"瞬态 UI"（新建/编辑表单、发现结果卡）时，自动轮询不许重渲染——
-    // renderBody 会清掉 bodyEl 把表单一起销毁（新建领域打字被打断的坑）。
-    // 数据照常进内存，表单关闭后的下一次交互自然带上新数据。
+    // 面板上有"瞬态 UI"（新建/编辑表单、发现结果卡）时，自动轮询不重渲染——
+    // renderBody 虽已能保住顶层表单，但卡片墙重建仍会造成滚动/焦点抖动。
+    // 数据照常进内存，表单关闭或用户下一次交互自然带上新数据。
     function hasTransientUI() {
       return !!(bodyEl && bodyEl.querySelector('.dshmb-form, .dshmb-disc'));
     }
@@ -709,11 +729,9 @@ window.__ModuleLoader__.load({
     }
 
     function showCandidateForm(entry) {
-      var card = null;
-      bodyEl.querySelectorAll('.dshmb-card').forEach(function (c) {
-        var b = c.querySelector('[data-op="editcand"][data-id="' + entry.id + '"]');
-        if (b) card = c;
-      });
+      // 直接定位编辑按钮再取最近的卡片，不用遍历全部卡片逐个找
+      var btn = bodyEl.querySelector('[data-op="editcand"][data-id="' + entry.id + '"]');
+      var card = btn && btn.closest('.dshmb-card');
       if (!card) return;
       var div = document.createElement('div');
       div.className = 'dshmb-form';
@@ -795,7 +813,7 @@ window.__ModuleLoader__.load({
           return;
         }
         var stab = e.target.closest ? e.target.closest('[data-stab]') : null;
-        if (stab) { sessTab = stab.dataset.stab; renderBody(); return; }
+        if (stab) { sessTab = stab.dataset.stab; dropTopForms(); renderBody(); return; }
         var more = e.target.closest ? e.target.closest('[data-more]') : null;
         if (more) { showAllSessions = !showAllSessions; renderBody(); return; }
         var addd = e.target.closest ? e.target.closest('[data-adddomain]') : null;
@@ -804,6 +822,7 @@ window.__ModuleLoader__.load({
         if (dcard) {
           view = { name: 'domain', slug: dcard.dataset.domain };
           pickState = null;
+          dropTopForms();
           syncBar(); renderBody();
           return;
         }
@@ -812,6 +831,7 @@ window.__ModuleLoader__.load({
           view = scard.dataset.g ? { name: 'global' } : { name: 'session', id: scard.dataset.sid };
           if (view.name === 'session') sessTab = 'mem';
           pickState = null;
+          dropTopForms();
           syncBar(); renderBody();
         }
       });
@@ -836,6 +856,7 @@ window.__ModuleLoader__.load({
         showAllSessions = false;
         warmTries = 0;
         pickState = null;
+        dropTopForms();   // 上次会话残留的表单不带进新会话
         syncBar();
         refreshDomains();
         refreshSessions();

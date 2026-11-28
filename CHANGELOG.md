@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.2.7] - 2026-11-28
+
+### Fixed
+
+- **表单被杀·根治**：`renderBody` 重渲染前摘出顶层 `.dshmb-form`、渲染完插回——之前 hasTransientUI 守卫只挡了轮询路径，`pollReview` 完成/`cardOp`/`acceptgo`/`startReview` 等异步回调仍会清掉正在输入的表单。守卫降级为防抖动优化；显式导航（返回/点卡片/切 tab/重开面板）仍会丢弃表单，避免跨视图错位提交
+- **readBody 超限挂死**：body >1MB 时 `req.destroy()` 后 `end`/`error` 可能不再触发，Promise 永不 settle——补 `close` 兜底 reject
+
+### Changed
+
+- `showCandidateForm` 找卡片改 `querySelector`+`closest`（原来遍历全部卡片逐个找）；`GET /api/candidates` 去重取参；`addDomain` slug 去重循环不再重复 `slugify`
+
 ## [0.2.6] - 2026-11-28
 
 ### Changed
