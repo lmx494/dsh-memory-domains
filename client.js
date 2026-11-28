@@ -473,6 +473,7 @@ window.__ModuleLoader__.load({
       if (reviewJob) { toast('整理进行中…'); return; }
       post(API + '/review', { session: sid }).then(function (j) {
         if (!j.ok) { toast('启动失败：' + (j.error || '')); return; }
+        pollReview.fails = 0;
         reviewJob = j.job;
         reviewSessionId = sid;
         toast('AI 正在回顾会话…（可能 1-2 分钟）');
@@ -484,7 +485,17 @@ window.__ModuleLoader__.load({
     function pollReview(job) {
       clearTimeout(reviewTimer);
       api(API + '/review/status?job=' + encodeURIComponent(job)).then(function (j) {
-        if (!j || !j.ok) { reviewJob = null; return; }
+        if (!j || !j.ok) {
+          // job 可能被 TTL 清掉/宿主重启/瞬时抖动——重试几次再放弃，且放弃时必须重渲染
+          pollReview.fails = (pollReview.fails || 0) + 1;
+          if (pollReview.fails < 5) { reviewTimer = setTimeout(function () { pollReview(job); }, 2000); return; }
+          pollReview.fails = 0;
+          reviewJob = null; reviewSessionId = null;
+          syncBar(); renderBody();
+          toast('整理状态丢失（可能宿主重启过）——草稿若已生成请查看待审区');
+          return;
+        }
+        pollReview.fails = 0;
         if (j.state === 'running') { reviewTimer = setTimeout(function () { pollReview(job); }, 2000); return; }
         var sid = reviewSessionId;
         reviewJob = null; reviewSessionId = null;
