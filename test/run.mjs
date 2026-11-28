@@ -8,12 +8,16 @@ import os from 'node:os'
 import path from 'node:path'
 import * as store from '../lib/store.js'
 import { parseDrafts, buildTrajectory, buildReviewPrompt } from '../lib/review.js'
+import { distillQueries, discover } from '../lib/github.js'
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'dshmb-test-'))
 let pass = 0, fail = 0
+let chain = Promise.resolve()   // 串行执行：async 测试共享 globalThis.fetch 等全局态，不能并发
 function t(name, fn) {
-  try { fn(); pass++; console.log('  ok', name) }
-  catch (e) { fail++; console.log('  FAIL', name, '—', e.message) }
+  chain = chain.then(async () => {
+    try { await fn(); pass++; console.log('  ok', name) }
+    catch (e) { fail++; console.log('  FAIL', name, '—', e.message) }
+  })
 }
 const fresh = () => fs.rmSync(DIR, { recursive: true, force: true })
 
@@ -210,6 +214,53 @@ t('buildReviewPrompt: 注入领域清单', () => {
   assert.ok(p.includes('已有领域'))
 })
 
+/* ---------------- github 发现（chat/fetch 全注入，不打真实网络） ---------------- */
+t('distillQueries: 解析 AI 输出的 query 列表', async () => {
+  const qs = await distillQueries({}, { name: '机器人控制', desc: 'PID 运动控制' }, {
+    chat: async () => 'robomaster robot\n- ROS robotics competition\n1. embedded STM32 control\n\n（忽略这行）',
+  })
+  assert.deepEqual(qs.slice(0, 3), ['robomaster robot', 'ROS robotics competition', 'embedded STM32 control'])
+})
+t('distillQueries: 空输出返回空数组', async () => {
+  assert.deepEqual(await distillQueries({}, { name: 'x', desc: 'y' }, { chat: async () => '   ' }), [])
+})
+t('discover: 蒸馏→搜索→去重→按 star 排序', async () => {
+  const fakeFetch = async (url) => {
+    const q = decodeURIComponent(url)
+    const mk = (name, stars) => ({ full_name: name, html_url: `https://github.com/${name}`, description: 'd', stargazers_count: stars, language: 'JS', topics: [] })
+    const items = q.includes('q1') ? [mk('a/repo1', 100), mk('a/dup', 50)]
+      : q.includes('q2') ? [mk('a/dup', 50), mk('a/repo2', 10)] : []
+    return { ok: true, status: 200, json: async () => ({ items }) }
+  }
+  const oldFetch = globalThis.fetch
+  globalThis.fetch = fakeFetch
+  try {
+    const r = await discover({}, { name: 'd', desc: 'x' }, {
+      chat: async () => 'q1\nq2',
+    })
+    assert.deepEqual(r.queries, ['q1', 'q2'])
+    assert.equal(r.repos.length, 3)                       // dup 去重
+    assert.equal(r.repos[0].full_name, 'a/repo1')          // star 降序
+    assert.equal(r.repos[0].stars, 100)
+    assert.equal(r.errors.length, 0)
+  } finally { globalThis.fetch = oldFetch }
+})
+t('discover: 单词搜索失败不拖垮整体', async () => {
+  const fakeFetch = async (url) => {
+    if (decodeURIComponent(url).includes('bad')) return { ok: false, status: 403, json: async () => ({}) }
+    return { ok: true, status: 200, json: async () => ({ items: [{ full_name: 'a/ok', html_url: 'u', description: '', stargazers_count: 1, language: '', topics: [] }] }) }
+  }
+  const oldFetch = globalThis.fetch
+  globalThis.fetch = fakeFetch
+  try {
+    const r = await discover({}, { name: 'd', desc: 'x' }, { chat: async () => 'bad\ngood' })
+    assert.equal(r.repos.length, 1)
+    assert.equal(r.repos[0].full_name, 'a/ok')
+    assert.equal(r.errors.length, 1)
+  } finally { globalThis.fetch = oldFetch }
+})
+
+await chain
 console.log(`\n${pass} passed, ${fail} failed`)
 fs.rmSync(DIR, { recursive: true, force: true })
 process.exit(fail ? 1 : 0)

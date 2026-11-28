@@ -221,6 +221,13 @@ window.__ModuleLoader__.load({
         bEdit.title = '编辑领域名称/描述';
         bEdit.addEventListener('click', function () { showDomainEdit(view.slug); });
         barEl.appendChild(bEdit);
+        var bDisc = document.createElement('button');
+        bDisc.className = 'dshmb-act';
+        bDisc.type = 'button';
+        bDisc.textContent = '🔍 发现';
+        bDisc.title = '按领域画像搜 GitHub 相关项目（AI 蒸馏检索词 → GitHub 搜索，约 10-30 秒）';
+        bDisc.addEventListener('click', function () { runDiscover(view.slug); });
+        barEl.appendChild(bDisc);
       }
       if (view.name === 'session') {
         var bRevWrap = document.createElement('span');
@@ -539,6 +546,43 @@ window.__ModuleLoader__.load({
       }).catch(function () { toast('请求失败'); });
     }
 
+    /* ---- GitHub 项目发现 ---- */
+
+    function runDiscover(slug) {
+      if (!slug) return;
+      var box = document.createElement('div');
+      box.className = 'dshmb-card dshmb-disc';
+      box.innerHTML = '<div class="dshmb-tip" style="padding:8px">🔍 AI 正在蒸馏检索词并搜索 GitHub…（约 10-30 秒）</div>';
+      bodyEl.insertBefore(box, bodyEl.firstChild);
+      post(API + '/discover', { domain: slug }).then(function (j) {
+        if (view.name !== 'domain' || view.slug !== slug) { box.remove(); return; }
+        if (!j.ok) { box.innerHTML = '<div class="dshmb-tip" style="padding:8px">发现失败：' + esc(j.error || '') + '</div>'; return; }
+        box.innerHTML = discoverHtml(j);
+      }).catch(function () {
+        if (box.parentNode) box.innerHTML = '<div class="dshmb-tip" style="padding:8px">请求失败</div>';
+      });
+    }
+
+    function discoverHtml(j) {
+      var html = '<div class="dshmb-card-top"><span class="dshmb-ctitle">🔍 相关项目 · ' +
+        esc((j.domain && j.domain.name) || '') + '</span>' +
+        '<button class="dshmb-mini" type="button" data-disc-close="1">收起</button></div>';
+      html += '<div class="dshmb-meta">检索词：' + esc((j.queries || []).join(' · ')) + '</div>';
+      var repos = j.repos || [];
+      if (!repos.length) html += '<div class="dshmb-tip" style="padding:8px">没有搜到相关项目。</div>';
+      repos.forEach(function (r) {
+        html += '<div class="dshmb-card" style="margin:6px 0">' +
+          '<div class="dshmb-card-top"><a class="dshmb-ctitle" href="' + esc(r.url) + '" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">' + esc(r.full_name) + '</a>' +
+          '<span class="dshmb-badge">★' + (r.stars || 0) + '</span>' +
+          (r.language ? '<span class="dshmb-badge">' + esc(r.language) + '</span>' : '') +
+          (r.query ? '<span class="dshmb-badge">via ' + esc(r.query) + '</span>' : '') + '</div>' +
+          (r.description ? '<div class="dshmb-content" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">' + esc(r.description) + '</div>' : '') +
+          '</div>';
+      });
+      if (j.errors && j.errors.length) html += '<div class="dshmb-meta">部分检索词失败：' + esc(j.errors.join('；')) + '</div>';
+      return html;
+    }
+
     /* ---- 新建 / 编辑领域 ---- */
 
     function showDomainForm(existing) {
@@ -730,6 +774,8 @@ window.__ModuleLoader__.load({
           bodyEl.querySelectorAll('[data-pickpri]').forEach(function (c) { c.classList.toggle('on', c === pickpri); });
           return;
         }
+        var dclose = e.target.closest ? e.target.closest('[data-disc-close]') : null;
+        if (dclose) { var db = dclose.closest('.dshmb-disc'); if (db) db.remove(); return; }
         var op = e.target.closest ? e.target.closest('[data-op]') : null;
         if (op) {
           cardOp(op.dataset.op, op.dataset.id, op);

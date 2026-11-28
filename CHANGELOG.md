@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.0] - 2026-11-28
+
+### Added
+
+- **🔍 发现项目**：领域详情页一键按领域画像搜 GitHub——AI 把领域名称+描述蒸馏成 3~5 个检索词，GitHub repo 搜索（stars 排序、去重、单词失败不拖垮整体）；`POST /api/discover`；可配 `githubToken`/`GITHUB_TOKEN` 提额
+
 ## [0.1.1] - 2026-11-27
 
 首个公开版本。

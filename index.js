@@ -17,6 +17,7 @@ import { sessionsRoot, listSessions, listSessionFiles, readSession, parseSession
 import * as store from './lib/store.js'
 import { reviewSession } from './lib/review.js'
 import { chat as llmChat } from './lib/llm.js'
+import { discover } from './lib/github.js'
 
 export const name = 'memory-book'
 export const version = '0.1.0'
@@ -36,6 +37,7 @@ const DEFAULTS = {
   reviewTimeoutMs: 180_000,
   memoryDir: '',                    // 空 → ~/.dsh/memory-domains（旧版 memory-book 自动迁移）
   sessionsDir: '',                  // 空 → ~/.dsh/sessions
+  githubToken: '',                  // 空 → 匿名 GitHub 搜索（限流低）；也认环境变量 GITHUB_TOKEN
 }
 
 // Node 不展开 ~，配置里写 ~/... 会静默读不到文件——这里统一展开
@@ -65,7 +67,7 @@ function mergeConfig(raw = {}) {
     try { fs.renameSync(OLD_MEMORY_DIR, NEW_MEMORY_DIR); log(`memoryDir 迁移: ${OLD_MEMORY_DIR} → ${NEW_MEMORY_DIR}`) } catch (e) { log('memoryDir 迁移失败: ' + e.message) }
   }
   const local = loadLocalSettings(cfg.memoryDir)
-  for (const k of ['enabled', 'baseUrl', 'apiKeyFile', 'apiKey', 'reviewModel', 'reviewTimeoutMs', 'memoryDir', 'sessionsDir']) {
+  for (const k of ['enabled', 'baseUrl', 'apiKeyFile', 'apiKey', 'reviewModel', 'reviewTimeoutMs', 'memoryDir', 'sessionsDir', 'githubToken']) {
     if (local[k] !== undefined) cfg[k] = local[k]
   }
   // settings.json 覆盖后同样要展开 ~
@@ -271,6 +273,16 @@ const api = {
     const b = await readBody(req)
     const e = store.updateCandidate(CURRENT.memoryDir, String(b.session || ''), String(b.id || ''), b)
     return e ? { ok: true, entry: e } : jsonErr(404, '草稿不存在')
+  },
+
+  // POST /api/discover {domain: slug} — 领域画像 → AI 蒸馏检索词 → GitHub 搜索 → 项目列表
+  'POST /api/discover': async (req) => {
+    const b = await readBody(req)
+    const d = store.getDomain(CURRENT.memoryDir, String(b.domain || ''))
+    if (!d) return jsonErr(404, '领域不存在')
+    try {
+      return { ok: true, domain: d, ...(await discover(CURRENT, d)) }
+    } catch (e) { return jsonErr(502, `发现失败：${String(e?.message || e).slice(0, 160)}`) }
   },
 
   // POST /api/promote {domain, id} — 领域条目升级全局

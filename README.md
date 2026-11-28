@@ -33,6 +33,7 @@
 - **人审流**：草稿可编辑 → ✓入库时**选择目标领域或全局**（默认选中 AI 建议）/ ✗丢弃
 - **升级全局**：领域条目一键复制进全局库，带 `promoted_from` 溯源；`scope=all` 检索自动去重
 - **`memory_search` 工具**：agent 检索记忆（只读），BM25 排序 + CJK bigram 召回，结果附**领域地图**（slug/名称/描述），可用 `scope=domain&domain=<slug>` 精搜
+- **🔍 发现项目**：领域详情页一键按领域画像搜 GitHub——AI 把领域名称+描述蒸馏成 3~5 个检索词，走 GitHub repo 搜索（stars 排序、去重），结果卡片可点；按需触发不打扰，配 `githubToken`/`GITHUB_TOKEN` 可提额
 
 ## 架构
 
@@ -105,7 +106,7 @@ DSH profile 的 `package.json` 加依赖并列入 `dsh.profile.bundles`：
 }
 ```
 
-所有键都可省略走代码默认值；`apiKey` 可代替 `apiKeyFile` 直接内联密钥（不建议提交进任何 git）。
+所有键都可省略走代码默认值；`apiKey` 可代替 `apiKeyFile` 直接内联密钥（不建议提交进任何 git）。`githubToken`（或环境变量 `GITHUB_TOKEN`）给「发现项目」的 GitHub 搜索提额，匿名也能用只是限流低。
 
 ## API
 
@@ -116,6 +117,7 @@ DSH profile 的 `package.json` 加依赖并列入 `dsh.profile.bundles`：
 | GET | `/api/sessions` | 会话清单（`pending`>0 表示标题还在后台预热） |
 | GET/POST | `/api/domains*` | 领域列表 / 创建 / update / delete |
 | POST | `/api/domains/draft` | AI 起草领域描述 `{name}` → `{desc}` |
+| POST | `/api/discover` | 领域画像 → GitHub 项目发现 `{domain: slug}` → `{queries, repos, errors}` |
 | GET | `/api/memories?scope=&domain=&session=` | `scope=domain&domain=<slug>` / `global` / `all`；`session=` 按来源会话过滤 |
 | GET/POST | `/api/candidates*` | 草稿列表 / accept(带目标) / reject / update |
 | POST | `/api/review` | 异步整理 `{session}` → `{job}` |
