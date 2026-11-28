@@ -102,8 +102,9 @@ function flushMeta() {
 }
 
 async function warmSessionMeta() {
-  const files = listSessionFiles(CURRENT.sessionsDir)
-  let dirty = false
+  // 最近的会话优先预热；每 25 个落盘一次，进程中途死掉不丢已完成的进度
+  const files = listSessionFiles(CURRENT.sessionsDir).sort((a, b) => b.mtime - a.mtime)
+  let dirty = false, sinceFlush = 0
   for (const f of files) {
     const cur = metaCache.get(f.id)
     if (cur && cur.size === f.size && cur.mtime === f.mtime) continue
@@ -112,6 +113,7 @@ async function warmSessionMeta() {
       metaCache.set(f.id, { size: f.size, mtime: f.mtime, title: data.title, cwd: data.cwd, msgs: data.msgs.length })
       dirty = true
     } catch { /* 解不出跳过 */ }
+    if (++sinceFlush >= 25) { flushMeta(); sinceFlush = 0 }
     await new Promise(r => setImmediate(r))   // 让出事件循环，不阻塞 API
   }
   if (dirty) flushMeta()
@@ -230,8 +232,16 @@ const api = {
     if (!session) return jsonErr(400, 'session required')
     const data = readSession(CURRENT.sessionsDir, session)
     if (!data || !data.msgs.length) return jsonErr(404, '会话不存在或没有可读消息')
+    // 同一会话只允许一个 running job——绕过 UI 直连 API 也不会产出重复草稿
+    const dup = [...reviewJobs.entries()].find(([, j]) => j.session === session && j.state === 'running')
+    if (dup) return { ok: true, job: dup[0], deduped: true }
     const jobId = `job-${Date.now().toString(36)}`
-    reviewJobs.set(jobId, { state: 'running', session, started: Date.now() })
+    reviewJobs.set(jobId, { id: jobId, state: 'running', session, started: Date.now() })
+    // running 态兜底 TTL：客户端不轮询（关面板等）时 job 也不能在 Map 里永久滞留
+    setTimeout(() => {
+      const j = reviewJobs.get(jobId)
+      if (j && j.state === 'running') finishJob(jobId, { state: 'error', error: 'job timeout' })
+    }, CURRENT.reviewTimeoutMs + 60_000).unref?.()
     reviewSession(CURRENT, data, { domains: domainList() })
       .then(({ drafts }) => {
         for (const d of drafts) store.addCandidate(CURRENT.memoryDir, session, { ...d, source: `review:${session}` })

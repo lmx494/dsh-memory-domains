@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.2] - 2026-11-28
+
+### Fixed
+
+- **acceptCandidate 丢草稿**：领域在草稿待审期间被删时，splice 先于 addMemory 执行导致草稿静默丢失；现先校验领域存在再动草稿；`deleteDomain` 同步把"候选区有引用"纳入拒绝条件
+- **关面板卡死复发**：`setOpen(false)` 停轮询但 `reviewJob` 残留，重开后按钮永远显示「整理中」；重开时恢复 `pollReview`
+- **promoteToGlobal 重复升级**：同一条目可产生多条全局副本；现按 `promoted_from_id` 幂等
+- **review job 泄漏**：客户端不轮询时 running job 永久滞留 Map；加超时兜底 + 同会话 running 去重
+- **updateMemory 越权 patch**：`scope`/`domain` 可被 patch 改写造成文件与归属错位；加字段白名单
+- **migrateLegacy 崩溃重跑重复**：按目标库同 id 去重
+- **distillQueries 吃进解释行**：改 JSON 数组优先解析 + 全角句读过滤（保留 `language:python` 类限定符）
+- **warmSessionMeta**：按 mtime 倒序预热 + 每 25 个增量落盘，崩溃不丢进度
+
 ## [0.2.1] - 2026-11-28
 
 ### Fixed

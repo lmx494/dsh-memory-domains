@@ -837,6 +837,7 @@ window.__ModuleLoader__.load({
         syncBar();
         refreshDomains();
         refreshSessions();
+        if (reviewJob) pollReview(reviewJob);   // 关面板期间轮询被停，重开要恢复，否则按钮永远卡「整理中」
       } else if (rootEl) {
         rootEl.classList.remove('dshmb-on');
         clearTimeout(reviewTimer);

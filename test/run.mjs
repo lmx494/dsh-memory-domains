@@ -74,6 +74,47 @@ t('promoteToGlobal + all 检索去重', () => {
   assert.equal(store.searchMemories(DIR, { query: 'PID整定', scope: 'domain', domain: d.slug }).length, 1) // domain=1 原件
   assert.equal(store.searchMemories(DIR, { query: 'PID整定', scope: 'global' }).length, 1)
 })
+t('acceptCandidate: 领域被删时抛错且草稿不丢', () => {
+  fresh()
+  const d = store.addDomain(DIR, { name: 'd', desc: 'x' })
+  store.addCandidate(DIR, 's1', { title: 't', content: 'c', domain: d.slug })
+  const id = store.listCandidates(DIR, 's1')[0].id
+  // 候选区引用未清时 deleteDomain 应拒绝；模拟"领域已不在"直接删注册表场景改用不存在 slug
+  store.addCandidate(DIR, 's1', { title: 't2', content: 'c2', domain: 'ghost-slug' })
+  const id2 = store.listCandidates(DIR, 's1')[1].id
+  assert.throws(() => store.acceptCandidate(DIR, 's1', id2, { scope: 'domain', domain: 'ghost-slug' }), /不存在/)
+  assert.equal(store.listCandidates(DIR, 's1').length, 2)   // 草稿还在
+  // 正常路径不受影响
+  const e = store.acceptCandidate(DIR, 's1', id, { scope: 'domain', domain: d.slug })
+  assert.equal(e.domain, d.slug)
+})
+t('deleteDomain: 候选区有引用时拒绝', () => {
+  fresh()
+  const d = store.addDomain(DIR, { name: 'd', desc: 'x' })
+  store.addCandidate(DIR, 's1', { title: 't', content: 'c', domain: d.slug })
+  assert.equal(store.deleteDomain(DIR, d.slug).ok, false)
+  store.rejectCandidate(DIR, 's1', store.listCandidates(DIR, 's1')[0].id)
+  assert.equal(store.deleteDomain(DIR, d.slug).ok, true)
+})
+t('promoteToGlobal: 重复升级幂等', () => {
+  fresh()
+  const d = store.addDomain(DIR, { name: 'd', desc: 'x' })
+  const m = store.addMemory(DIR, { scope: 'domain', domain: d.slug, title: 't', content: 'c' })
+  const g1 = store.promoteToGlobal(DIR, d.slug, m.id)
+  const g2 = store.promoteToGlobal(DIR, d.slug, m.id)
+  assert.equal(g1.id, g2.id)
+  assert.equal(store.listMemories(DIR, 'global').length, 1)
+})
+t('updateMemory: scope/domain patch 被白名单拦截', () => {
+  fresh()
+  const d = store.addDomain(DIR, { name: 'd', desc: 'x' })
+  const g = store.addDomain(DIR, { name: 'g', desc: 'x' })
+  const m = store.addMemory(DIR, { scope: 'domain', domain: d.slug, title: 't', content: 'c' })
+  const u = store.updateMemory(DIR, 'domain', d.slug, m.id, { scope: 'global', domain: g.slug, title: '新' })
+  assert.equal(u.scope, 'domain')
+  assert.equal(u.domain, d.slug)
+  assert.equal(u.title, '新')
+})
 t('updateMemory: 内容修改进 history，status 不进', () => {
   fresh()
   const d = store.addDomain(DIR, { name: 'd', desc: 'x' })
@@ -181,6 +222,10 @@ t('migrateLegacy: 幂等 + domain 标签归领域/无标签进全局', () => {
   ].join('\n') + '\n')
   assert.equal(store.migrateLegacy(DIR).migrated, 2)
   assert.equal(store.migrateLegacy(DIR).migrated, 0)   // 幂等
+  // 模拟崩溃重跑：删 marker 再迁——同 id 不重复入库
+  fs.rmSync(path.join(DIR, 'sessions', '.migrated'))
+  assert.equal(store.migrateLegacy(DIR).migrated, 0)
+  assert.equal(store.searchMemories(DIR, {}).length, 2)
   const all = store.searchMemories(DIR, {})
   assert.equal(all.length, 2)
   assert.equal(all.find(e => e.title === 'A').scope, 'domain')
@@ -223,6 +268,18 @@ t('distillQueries: 解析 AI 输出的 query 列表', async () => {
 })
 t('distillQueries: 空输出返回空数组', async () => {
   assert.deepEqual(await distillQueries({}, { name: 'x', desc: 'y' }, { chat: async () => '   ' }), [])
+})
+t('distillQueries: JSON 数组优先 + 解释行被过滤', async () => {
+  // JSON 输出
+  const qs = await distillQueries({}, { name: 'd', desc: 'x' }, {
+    chat: async () => '说明：以下是检索词\n["ros robot", "stm32 embedded", "bad。query"]',
+  })
+  assert.deepEqual(qs, ['ros robot', 'stm32 embedded'])   // 带句号的被过滤
+  // 退回行解析：模型输出解释+列表混排
+  const qs2 = await distillQueries({}, { name: 'd', desc: 'x' }, {
+    chat: async () => '我建议这些关键词：\nros robot\n这是解释性的一句话。\nstm32',
+  })
+  assert.deepEqual(qs2, ['ros robot', 'stm32'])
 })
 t('discover: 蒸馏→搜索→去重→按 star 排序', async () => {
   const fakeFetch = async (url) => {
