@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.2.6] - 2026-11-28
+
+### Changed
+
+- **纯精简重构，无行为变化**：client.js 抽出 `mkBtn`/`fetchInto`/`chipsHtml`+`wireChips`/`pollFail` 四个公共件，删除死代码 `useOpen`/`subs`/`setBodyHtml`/`showDomainEdit`/`cardOp.accept`；`fetchInto` 改为只 replaceWith 加载提示节点、不再重写 innerHTML，瞬态 UI（表单/发现卡）存活机制更简单更稳
+- index.js：`scopeOf` 归一 scope 参数、`sessionsPending` 去重调用、mergeConfig 去掉冗余的 sessionsDir 预解析
+- store.js：`writeJsonl`/`writeJson` 合并为 `atomicWrite`，字符串截断统一走 `clip`
+- review.js：动态 `await import('./llm.js')` 改静态 import
+- metaCache 清理补两个边界：删除条目计入 dirty 触发落盘；`files` 为空（readdir 瞬时失败）时跳过清理，防误清整个缓存
+
 ## [0.2.5] - 2026-11-28
 
 ### Fixed

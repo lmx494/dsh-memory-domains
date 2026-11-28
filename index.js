@@ -21,7 +21,7 @@ import { discover } from './lib/github.js'
 
 export const name = 'memory-book'
 // 与 package.json version 保持同步（cordis 展示用；改版本时两边都要动）
-export const version = '0.2.5'
+export const version = '0.2.6'
 export const inject = ['tools', 'webServer', 'systemPrompt']
 
 const NEW_MEMORY_DIR = path.join(os.homedir(), '.dsh', 'memory-domains')
@@ -62,7 +62,6 @@ function loadLocalSettings(memoryDir) {
 function mergeConfig(raw = {}) {
   const cfg = { ...DEFAULTS, ...raw }
   cfg.memoryDir = expandHome(cfg.memoryDir) || NEW_MEMORY_DIR
-  cfg.sessionsDir = expandHome(cfg.sessionsDir) || sessionsRoot()
   // 一次性目录迁移：用默认新路径且旧目录还在、数据未搬过 → 整体 rename（settings.json 一起走）
   if (cfg.memoryDir === NEW_MEMORY_DIR && !fs.existsSync(NEW_MEMORY_DIR) && fs.existsSync(OLD_MEMORY_DIR)) {
     try { fs.renameSync(OLD_MEMORY_DIR, NEW_MEMORY_DIR); log(`memoryDir 迁移: ${OLD_MEMORY_DIR} → ${NEW_MEMORY_DIR}`) } catch (e) { log('memoryDir 迁移失败: ' + e.message) }
@@ -71,7 +70,7 @@ function mergeConfig(raw = {}) {
   for (const k of ['enabled', 'baseUrl', 'apiKeyFile', 'apiKey', 'reviewModel', 'reviewTimeoutMs', 'memoryDir', 'sessionsDir', 'githubToken']) {
     if (local[k] !== undefined) cfg[k] = local[k]
   }
-  // settings.json 覆盖后同样要展开 ~
+  // settings.json 覆盖后统一归一化（~ 展开 + 默认值兜底）
   cfg.memoryDir = expandHome(cfg.memoryDir) || NEW_MEMORY_DIR
   cfg.sessionsDir = expandHome(cfg.sessionsDir) || sessionsRoot()
   cfg.apiKeyFile = expandHome(cfg.apiKeyFile)
@@ -113,22 +112,27 @@ async function warmSessionMeta() {
   try {
     // 最近的会话优先预热；每 25 个落盘一次，进程中途死掉不丢已完成的进度
     const files = listSessionFiles(CURRENT.sessionsDir).sort((a, b) => b.mtime - a.mtime)
-  let dirty = false, sinceFlush = 0
-  for (const f of files) {
-    const cur = metaCache.get(f.id)
-    if (cur && cur.size === f.size && cur.mtime === f.mtime) continue
-    try {
-      const data = parseSession(decodeZstdFrames(fs.readFileSync(f.file)))
-      metaCache.set(f.id, { size: f.size, mtime: f.mtime, title: data.title, cwd: data.cwd, msgs: data.msgs.length })
-      dirty = true
-    } catch { /* 解不出跳过 */ }
-    if (++sinceFlush >= 25) { flushMeta(); sinceFlush = 0 }
-    await new Promise(r => setImmediate(r))   // 让出事件循环，不阻塞 API
-  }
-  // 清理已删除会话的缓存条目——metaCache 只增不删会让 session-meta.json 慢性膨胀
-  const live = new Set(files.map(f => f.id))
-  for (const k of metaCache.keys()) if (!live.has(k)) metaCache.delete(k)
-  if (dirty) flushMeta()
+    let dirty = false, sinceFlush = 0
+    for (const f of files) {
+      const cur = metaCache.get(f.id)
+      if (cur && cur.size === f.size && cur.mtime === f.mtime) continue
+      try {
+        const data = parseSession(decodeZstdFrames(fs.readFileSync(f.file)))
+        metaCache.set(f.id, { size: f.size, mtime: f.mtime, title: data.title, cwd: data.cwd, msgs: data.msgs.length })
+        dirty = true
+      } catch { /* 解不出跳过 */ }
+      if (++sinceFlush >= 25) { flushMeta(); sinceFlush = 0 }
+      await new Promise(r => setImmediate(r))   // 让出事件循环，不阻塞 API
+    }
+    // 清理已删除会话的缓存条目——metaCache 只增不删会让 session-meta.json 慢性膨胀。
+    // files 为空时跳过：readdir 瞬时失败也返回 []，不能把整个缓存误清。
+    if (files.length) {
+      const live = new Set(files.map(f => f.id))
+      for (const k of metaCache.keys()) {
+        if (!live.has(k)) { metaCache.delete(k); dirty = true }
+      }
+    }
+    if (dirty) flushMeta()
   } finally { warming = false }
 }
 
@@ -166,11 +170,13 @@ function domainList() {
 const api = {
   // GET /api/sessions — 会话清单（秒回：标题走缓存，pending>0 表示后台还在预热）
   'GET /api/sessions': async () => {
-    // 预热只在 apply 跑一次；运行期新会话靠这里自愈（pending>0 时补一轮，幂等+防重入）
-    if (sessionsPending() > 0) warmSessionMeta().catch(() => {})
+    // 预热只在 apply 跑一次；运行期新会话靠这里自愈（pending>0 时补一轮，幂等+防重入）。
+    // sessionsPending 内部要全量 stat 会话目录——算一次存变量，别重复调。
+    const pending = sessionsPending()
+    if (pending > 0) warmSessionMeta().catch(() => {})
     return {
     ok: true,
-    pending: sessionsPending(),
+    pending,
     sessions: listSessions(CURRENT.sessionsDir, { parseTitles: false }).map(s => ({
       id: s.id, title: s.title || s.id,
       cwd: s.cwd ? String(s.cwd).split(/[\\/]/).pop() : '',   // 只回 basename，不泄整机路径
@@ -221,7 +227,8 @@ const api = {
 
   // GET /api/memories?scope=domain&domain=<slug> | scope=global | scope=all&session=<sid>&archived=1
   'GET /api/memories': async (req, url) => {
-    const scope = ['domain', 'global', 'all'].includes(url.searchParams.get('scope')) ? url.searchParams.get('scope') : 'all'
+    const scopeParam = url.searchParams.get('scope')
+    const scope = ['domain', 'global', 'all'].includes(scopeParam) ? scopeParam : 'all'
     const includeArchived = url.searchParams.get('archived') === '1'
     const session = url.searchParams.get('session') || ''
     let entries
@@ -323,8 +330,7 @@ const api = {
   // POST /api/archive {scope, domain?, id, archived}
   'POST /api/archive': async (req) => {
     const b = await readBody(req)
-    const scope = b.scope === 'global' ? 'global' : 'domain'
-    const e = store.updateMemory(CURRENT.memoryDir, scope, b.domain, String(b.id || ''),
+    const e = store.updateMemory(CURRENT.memoryDir, scopeOf(b), b.domain, String(b.id || ''),
       { status: b.archived === false ? 'active' : 'archived' })
     return e ? { ok: true, entry: e } : jsonErr(404, '条目不存在')
   },
@@ -332,8 +338,7 @@ const api = {
   // POST /api/priority {scope, domain?, id, priority:'high'|'normal'} — 入库后调优先级
   'POST /api/priority': async (req) => {
     const b = await readBody(req)
-    const scope = b.scope === 'global' ? 'global' : 'domain'
-    const e = store.updateMemory(CURRENT.memoryDir, scope, b.domain, String(b.id || ''),
+    const e = store.updateMemory(CURRENT.memoryDir, scopeOf(b), b.domain, String(b.id || ''),
       { priority: b.priority === 'high' ? 'high' : 'normal' })
     return e ? { ok: true, entry: e } : jsonErr(404, '条目不存在')
   },
@@ -341,8 +346,7 @@ const api = {
   // POST /api/delete {scope, domain?, id}
   'POST /api/delete': async (req) => {
     const b = await readBody(req)
-    const scope = b.scope === 'global' ? 'global' : 'domain'
-    return store.deleteMemory(CURRENT.memoryDir, scope, b.domain, String(b.id || ''))
+    return store.deleteMemory(CURRENT.memoryDir, scopeOf(b), b.domain, String(b.id || ''))
       ? { ok: true } : jsonErr(404, '条目不存在')
   },
 
@@ -350,7 +354,7 @@ const api = {
   'POST /api/create': async (req) => {
     const b = await readBody(req)
     if (!b.title || !b.content) return jsonErr(400, 'title/content required')
-    const scope = b.scope === 'global' ? 'global' : 'domain'
+    const scope = scopeOf(b)
     try {
       const e = store.addMemory(CURRENT.memoryDir, {
         scope, domain: b.domain, type: b.type, title: b.title, content: b.content,
@@ -362,6 +366,8 @@ const api = {
 }
 
 function jsonErr(code, error) { return { ok: false, error, _code: code } }
+// scope 参数归一：只认 'global'，其余一律按 'domain' 处理（与前端 data-scope 约定一致）
+const scopeOf = b => (b.scope === 'global' ? 'global' : 'domain')
 
 /* ---- 本机 API 防浏览器跨站调用（记忆投毒/删除是核心威胁）----
  * 浏览器跨域请求必带 Origin 且伪造不了；非浏览器本机客户端不带 Origin（本机已可信）。

@@ -181,6 +181,14 @@ window.__ModuleLoader__.load({
 
     /* ------------------------------------------------------------ 工具栏 */
 
+    function mkBtn(cls, text, title, fn) {
+      var b = document.createElement('button');
+      b.className = cls; b.type = 'button'; b.textContent = text;
+      if (title) b.title = title;
+      b.addEventListener('click', fn);
+      return b;
+    }
+
     function syncBar() {
       barEl.innerHTML = '';
       if (view.name === 'wall') {
@@ -196,12 +204,7 @@ window.__ModuleLoader__.load({
         barEl.appendChild(cnt);
         return;
       }
-      var back = document.createElement('button');
-      back.className = 'dshmb-act';
-      back.type = 'button';
-      back.textContent = '← 返回';
-      back.addEventListener('click', function () { view = { name: 'wall' }; pickState = null; syncBar(); renderBody(); });
-      barEl.appendChild(back);
+      barEl.appendChild(mkBtn('dshmb-act', '← 返回', '', function () { view = { name: 'wall' }; pickState = null; syncBar(); renderBody(); }));
 
       var ttl = document.createElement('span');
       ttl.className = 'dshmb-vtitle';
@@ -218,20 +221,11 @@ window.__ModuleLoader__.load({
       barEl.appendChild(ttl);
 
       if (view.name === 'domain') {
-        var bEdit = document.createElement('button');
-        bEdit.className = 'dshmb-act';
-        bEdit.type = 'button';
-        bEdit.textContent = '✎ 领域';
-        bEdit.title = '编辑领域名称/描述';
-        bEdit.addEventListener('click', function () { showDomainEdit(view.slug); });
-        barEl.appendChild(bEdit);
-        var bDisc = document.createElement('button');
-        bDisc.className = 'dshmb-act';
-        bDisc.type = 'button';
-        bDisc.textContent = '🔍 发现';
-        bDisc.title = '按领域画像搜 GitHub 相关项目（AI 蒸馏检索词 → GitHub 搜索，约 10-30 秒）';
-        bDisc.addEventListener('click', function () { runDiscover(view.slug); });
-        barEl.appendChild(bDisc);
+        barEl.appendChild(mkBtn('dshmb-act', '✎ 领域', '编辑领域名称/描述', function () {
+          var dd = domainBySlug(view.slug);
+          if (dd) showDomainForm(dd);   // 领域可能已被删——null 会误开成"新建"表单
+        }));
+        barEl.appendChild(mkBtn('dshmb-act', '🔍 发现', '按领域画像搜 GitHub 相关项目（AI 蒸馏检索词 → GitHub 搜索，约 10-30 秒）', function () { runDiscover(view.slug); }));
       }
       if (view.name === 'session') {
         var bRevWrap = document.createElement('span');
@@ -244,12 +238,7 @@ window.__ModuleLoader__.load({
         barEl.appendChild(bRevWrap);
       }
       if (view.name === 'domain' || view.name === 'global') {
-        var bAdd = document.createElement('button');
-        bAdd.className = 'dshmb-act';
-        bAdd.type = 'button';
-        bAdd.textContent = '＋ 添加';
-        bAdd.addEventListener('click', function () { showCreateForm(); });
-        barEl.appendChild(bAdd);
+        barEl.appendChild(mkBtn('dshmb-act', '＋ 添加', '', function () { showCreateForm(); }));
       }
     }
 
@@ -326,25 +315,35 @@ window.__ModuleLoader__.load({
 
     /* ---- 领域 / 全局 / 会话来源 详情 ---- */
 
-    // innerHTML 重写会杀掉表单/发现卡——先摘出瞬态节点，写完插回最前
-    function setBodyHtml(html) {
-      var transient = bodyEl.querySelector('.dshmb-form, .dshmb-disc');
-      bodyEl.innerHTML = html;
-      if (transient) bodyEl.insertBefore(transient, bodyEl.firstChild);
+    // 统一"loading tip → fetch → 替换为内容/错误"的异步渲染。
+    // 只 replaceWith tip 节点，绝不重写 container.innerHTML——瞬态 UI
+    // （新建/编辑表单、发现结果卡）天然存活，不需要摘节点再插回的补丁；
+    // tip 若已被清掉（视图切换），replaceWith 是 no-op，旧请求静默失效。
+    function fetchInto(container, url, okHtml, failMsg) {
+      var tip = document.createElement('div');
+      tip.className = 'dshmb-tip';
+      tip.textContent = '加载中…';
+      container.appendChild(tip);
+      api(url).then(function (j) {
+        var box = document.createElement('div');
+        box.innerHTML = (j && j.ok) ? okHtml(j)
+          : '<div class="dshmb-tip">加载失败：' + esc((j && j.error) || '接口无响应') + '</div>';
+        tip.replaceWith(box);
+      }).catch(function () { tip.textContent = failMsg || '无法连接插件后端。'; });
     }
 
     function renderMemories(loc) {
       var isGlobal = loc.scope === 'global';
-      bodyEl.innerHTML = '<div class="dshmb-tip">加载中…</div>';
-      var url = API + '/memories?scope=' + loc.scope + (loc.domain ? '&domain=' + encodeURIComponent(loc.domain) : '') + '&archived=1';
-      api(url).then(function (j) {
-        if (!j.ok) { setBodyHtml('<div class="dshmb-tip">加载失败：' + esc(j.error || '') + '</div>'); return; }
-        var entries = j.entries || [];
-        setBodyHtml(entries.length ? entries.map(function (e) { return memCardHtml(e, loc); }).join('')
-          : '<div class="dshmb-tip">' + (isGlobal
-            ? '全局记忆库是空的——领域记忆里跨领域通用的条目，点「升级全局」进来；或点「＋添加」手动记。'
-            : '这个领域还没有记忆。点「＋添加」手动记，或从会话「整理」后入库到这里。') + '</div>');
-      }).catch(function () { setBodyHtml('<div class="dshmb-tip">无法连接插件后端——确认 dsh-memory-domains 已启用。</div>'); });
+      bodyEl.innerHTML = '';
+      fetchInto(bodyEl, API + '/memories?scope=' + loc.scope + (loc.domain ? '&domain=' + encodeURIComponent(loc.domain) : '') + '&archived=1',
+        function (j) {
+          var entries = j.entries || [];
+          return entries.length ? entries.map(function (e) { return memCardHtml(e, loc); }).join('')
+            : '<div class="dshmb-tip">' + (isGlobal
+              ? '全局记忆库是空的——领域记忆里跨领域通用的条目，点「升级全局」进来；或点「＋添加」手动记。'
+              : '这个领域还没有记忆。点「＋添加」手动记，或从会话「整理」后入库到这里。') + '</div>';
+        },
+        '无法连接插件后端——确认 dsh-memory-domains 已启用。');
     }
 
     function memCardHtml(e, loc) {
@@ -357,14 +356,13 @@ window.__ModuleLoader__.load({
       if (e.scope === 'domain' && e.status !== 'archived') {
         ops += '<button class="dshmb-mini" data-op="promote" data-id="' + esc(e.id) + '" data-domain="' + esc(e.domain) + '">升级全局</button>';
       }
-      ops += '<button class="dshmb-mini" data-op="' + (e.status === 'archived' ? 'unarchive' : 'archive') + '" data-id="' + esc(e.id) +
-        '" data-scope="' + esc(e.scope || loc.scope) + '" data-domain="' + esc(e.domain || loc.domain || '') + '">' +
+      // scope/domain 定位属性四个操作按钮共用，拼一次复用
+      var sd = ' data-scope="' + esc(e.scope || loc.scope) + '" data-domain="' + esc(e.domain || loc.domain || '') + '"';
+      ops += '<button class="dshmb-mini" data-op="' + (e.status === 'archived' ? 'unarchive' : 'archive') + '" data-id="' + esc(e.id) + '"' + sd + '">' +
         (e.status === 'archived' ? '恢复' : '归档') + '</button>';
-      ops += '<button class="dshmb-mini" data-op="prio" data-id="' + esc(e.id) + '" data-priority="' + (e.priority === 'high' ? 'high' : 'normal') +
-        '" data-scope="' + esc(e.scope || loc.scope) + '" data-domain="' + esc(e.domain || loc.domain || '') + '">' +
+      ops += '<button class="dshmb-mini" data-op="prio" data-id="' + esc(e.id) + '" data-priority="' + (e.priority === 'high' ? 'high' : 'normal') + '"' + sd + '">' +
         (e.priority === 'high' ? '★高→普通' : '普通→★高') + '</button>';
-      ops += '<button class="dshmb-mini" data-op="del" data-id="' + esc(e.id) +
-        '" data-scope="' + esc(e.scope || loc.scope) + '" data-domain="' + esc(e.domain || loc.domain || '') + '">删除</button>';
+      ops += '<button class="dshmb-mini" data-op="del" data-id="' + esc(e.id) + '"' + sd + '">删除</button>';
       return '<div class="dshmb-card' + (e.status === 'archived' ? ' arch' : '') + '">' +
         '<div class="dshmb-card-top">' + badge + '<span class="dshmb-ctitle">' + esc(e.title) + '</span></div>' +
         '<div class="dshmb-content">' + esc(e.content) + '</div>' +
@@ -385,25 +383,19 @@ window.__ModuleLoader__.load({
         renderCandidatesInto(bodyEl);
         return;
       }
-      bodyEl.innerHTML = tabs + '<div class="dshmb-tip">加载中…</div>';
-      api(API + '/memories?scope=all&session=' + encodeURIComponent(view.id) + '&archived=1').then(function (j) {
-        var tip = bodyEl.querySelector('.dshmb-tip');
-        var box = document.createElement('div');
-        if (!j.ok) { box.innerHTML = '<div class="dshmb-tip">加载失败：' + esc(j.error || '') + '</div>'; }
-        else {
+      bodyEl.innerHTML = tabs;
+      fetchInto(bodyEl, API + '/memories?scope=all&session=' + encodeURIComponent(view.id) + '&archived=1',
+        function (j) {
           var entries = j.entries || [];
-          box.innerHTML = entries.length ? entries.map(function (e) { return memCardHtml(e, { scope: e.scope, domain: e.domain }); }).join('')
+          return entries.length ? entries.map(function (e) { return memCardHtml(e, { scope: e.scope, domain: e.domain }); }).join('')
             : '<div class="dshmb-tip">这个会话还没有沉淀的记忆。点上方「整理记忆」让 AI 回顾起草，审过后进领域或全局。</div>';
-        }
-        if (tip) tip.replaceWith(box); else bodyEl.appendChild(box);
-      }).catch(function () {
-        var tip = bodyEl.querySelector('.dshmb-tip');
-        if (tip) tip.textContent = '无法连接插件后端——确认 dsh-memory-domains 已启用。';
-      });
+        },
+        '无法连接插件后端——确认 dsh-memory-domains 已启用。');
     }
 
     function candCardHtml(e) {
-      var sug = e.domain && domainBySlug(e.domain) ? domainBySlug(e.domain).name : '';
+      var dd = e.domain ? domainBySlug(e.domain) : null;
+      var sug = dd ? dd.name : '';
       var badge = '<span class="dshmb-badge' + (e.type === 'mistake' ? ' m' : '') + '">' + (TYPE_LABEL[e.type] || e.type) + '·草稿</span>';
       if (e.domain) badge += '<span class="dshmb-badge d">建议:' + esc(sug || e.domain) + '</span>';
       if (e.priority === 'high') badge += '<span class="dshmb-badge p">★高</span>';
@@ -436,16 +428,14 @@ window.__ModuleLoader__.load({
 
     function renderCandidatesInto(container) {
       candCache = {};
-      container.innerHTML += '<div class="dshmb-tip">加载中…</div>';
-      var tip = container.querySelector('.dshmb-tip');
-      api(API + '/candidates?session=' + encodeURIComponent(view.id)).then(function (j) {
-        var box = document.createElement('div');
-        var entries = (j && j.entries) || [];
-        entries.forEach(function (e) { candCache[e.id] = e; });
-        box.innerHTML = entries.length ? entries.map(candCardHtml).join('')
-          : '<div class="dshmb-tip">没有待审草稿。点「整理记忆」让 AI 回顾这个会话。</div>';
-        if (tip) tip.replaceWith(box); else container.appendChild(box);
-      }).catch(function () { if (tip) tip.textContent = '无法连接插件后端。'; });
+      fetchInto(container, API + '/candidates?session=' + encodeURIComponent(view.id),
+        function (j) {
+          var entries = (j && j.entries) || [];
+          entries.forEach(function (e) { candCache[e.id] = e; });
+          return entries.length ? entries.map(candCardHtml).join('')
+            : '<div class="dshmb-tip">没有待审草稿。点「整理记忆」让 AI 回顾这个会话。</div>';
+        },
+        '无法连接插件后端。');
     }
 
     /* ------------------------------------------------------------ 动作 */
@@ -500,17 +490,22 @@ window.__ModuleLoader__.load({
       }).catch(function () { toast('请求失败'); });
     }
 
+    // 轮询失败的统一出口：!ok 与 catch 同权（0.2.1/0.2.5 修过的坑——放弃时必须
+    // syncBar+renderBody，否则按钮永远卡「整理中」）。返回 true=已安排重试。
+    function pollFail(job) {
+      pollReview.fails = (pollReview.fails || 0) + 1;
+      if (pollReview.fails < 5) { reviewTimer = setTimeout(function () { pollReview(job); }, 2000); return true; }
+      pollReview.fails = 0;
+      reviewJob = null; reviewSessionId = null;
+      syncBar(); renderBody();
+      return false;
+    }
+
     function pollReview(job) {
       clearTimeout(reviewTimer);
       api(API + '/review/status?job=' + encodeURIComponent(job)).then(function (j) {
         if (!j || !j.ok) {
-          // job 可能被 TTL 清掉/宿主重启/瞬时抖动——重试 5 次（~10s）再放弃，
-          // 且放弃时必须 syncBar+renderBody，否则按钮永远卡「整理中」（0.2.1 修过的坑）
-          pollReview.fails = (pollReview.fails || 0) + 1;
-          if (pollReview.fails < 5) { reviewTimer = setTimeout(function () { pollReview(job); }, 2000); return; }
-          pollReview.fails = 0;
-          reviewJob = null; reviewSessionId = null;
-          syncBar(); renderBody();
+          if (pollFail(job)) return;
           toast('整理状态丢失（可能宿主重启过）——草稿若已生成请查看待审区');
           return;
         }
@@ -526,14 +521,7 @@ window.__ModuleLoader__.load({
           toast('整理失败：' + (j.error || ''));
           syncBar(); renderBody();
         }
-      }).catch(function () {
-        // fetch 抛错（断网/宿主卡）与 !ok 同权：走同一套重试，别一次抖动就放弃追踪
-        pollReview.fails = (pollReview.fails || 0) + 1;
-        if (pollReview.fails < 5) { reviewTimer = setTimeout(function () { pollReview(job); }, 2000); return; }
-        pollReview.fails = 0;
-        reviewJob = null; reviewSessionId = null;
-        syncBar(); renderBody();
-      });
+      }).catch(function () { pollFail(job); });   // fetch 抛错与 !ok 同权
     }
 
     function cardOp(op, id, el) {
@@ -572,8 +560,6 @@ window.__ModuleLoader__.load({
         archive: post(API + '/archive', { scope: scope, domain: dom, id: id, archived: true }),
         unarchive: post(API + '/archive', { scope: scope, domain: dom, id: id, archived: false }),
         del: post(API + '/delete', { scope: scope, domain: dom, id: id }),
-        accept: null,
-        reject: post(API + '/candidates/reject', { session: view.id, id: id }),
       };
       var p = calls[op];
       if (!p) return;
@@ -671,9 +657,26 @@ window.__ModuleLoader__.load({
       };
     }
 
-    function showDomainEdit(slug) {
-      var d = domainBySlug(slug);
-      if (d) showDomainForm(d);
+    // 类型/优先级 chip 组：showCreateForm 与 showCandidateForm 共用。
+    // sel = { t, pri } 由调用方持有，wireChips 负责点击互斥高亮。
+    function chipsHtml(sel) {
+      return '<div class="dshmb-types">' +
+        ['mistake', 'fact', 'skill', 'pref'].map(function (t) {
+          return '<span class="dshmb-tchip' + (t === sel.t ? ' on' : '') + '" data-t="' + t + '">' + (TYPE_LABEL[t] || t) + '</span>';
+        }).join('') + '</div>' +
+        '<div class="dshmb-types" style="margin-top:0"><span style="font-size:11px;align-self:center">优先级</span>' +
+        '<span class="dshmb-tchip' + (sel.pri === 'high' ? ' on' : '') + '" data-pri="high">★高</span>' +
+        '<span class="dshmb-tchip' + (sel.pri !== 'high' ? ' on' : '') + '" data-pri="normal">普通</span></div>';
+    }
+    function wireChips(div, sel) {
+      div.querySelectorAll('.dshmb-tchip').forEach(function (chip) {
+        chip.addEventListener('click', function () {
+          var k = chip.dataset.t ? 't' : chip.dataset.pri ? 'pri' : null;
+          if (!k) return;
+          sel[k] = chip.dataset[k];
+          div.querySelectorAll('[data-' + k + ']').forEach(function (c) { c.classList.toggle('on', c === chip); });
+        });
+      });
     }
 
     /* ---- 手动添加记忆 ---- */
@@ -683,32 +686,15 @@ window.__ModuleLoader__.load({
       if (!loc) { toast('先打开一个领域或全局库'); return; }
       var div = document.createElement('div');
       div.className = 'dshmb-form';
-      var typeVal = 'mistake';
-      var priVal = 'normal';
+      var sel = { t: 'mistake', pri: 'normal' };
       div.innerHTML =
-        '<div class="dshmb-types">' +
-        ['mistake', 'fact', 'skill', 'pref'].map(function (t, i) {
-          return '<span class="dshmb-tchip' + (i === 0 ? ' on' : '') + '" data-t="' + t + '">' + (TYPE_LABEL[t] || t) + '</span>';
-        }).join('') + '</div>' +
-        '<div class="dshmb-types" style="margin-top:0"><span style="font-size:11px;align-self:center">优先级</span>' +
-        '<span class="dshmb-tchip' + (priVal === 'high' ? ' on' : '') + '" data-pri="high">★高</span>' +
-        '<span class="dshmb-tchip on" data-pri="normal">普通</span></div>' +
+        chipsHtml(sel) +
         '<input class="dshmb-f-title" placeholder="标题（一句话）">' +
         '<textarea class="dshmb-f-content" placeholder="内容（自包含，脱离会话也能看懂）"></textarea>' +
         '<input class="dshmb-f-ev" placeholder="来源/证据（可选）">' +
         '<div style="display:flex;gap:8px"><button class="dshmb-act primary dshmb-f-ok">保存</button>' +
         '<button class="dshmb-act dshmb-f-no">取消</button></div>';
-      div.querySelectorAll('.dshmb-tchip').forEach(function (chip) {
-        chip.addEventListener('click', function () {
-          if (chip.dataset.t) {
-            typeVal = chip.dataset.t;
-            div.querySelectorAll('[data-t]').forEach(function (c) { c.classList.toggle('on', c === chip); });
-          } else if (chip.dataset.pri) {
-            priVal = chip.dataset.pri;
-            div.querySelectorAll('[data-pri]').forEach(function (c) { c.classList.toggle('on', c === chip); });
-          }
-        });
-      });
+      wireChips(div, sel);
       bodyEl.insertBefore(div, bodyEl.firstChild);
       div.querySelector('.dshmb-f-no').onclick = function () { div.remove(); };
       div.querySelector('.dshmb-f-ok').onclick = function () {
@@ -716,7 +702,7 @@ window.__ModuleLoader__.load({
         var content = div.querySelector('.dshmb-f-content').value.trim();
         var evidence = div.querySelector('.dshmb-f-ev').value.trim();
         if (!title || !content) { toast('标题和内容都要填'); return; }
-        post(API + '/create', { scope: loc.scope, domain: loc.domain, type: typeVal, title: title, content: content, evidence: evidence, priority: priVal })
+        post(API + '/create', { scope: loc.scope, domain: loc.domain, type: sel.t, title: title, content: content, evidence: evidence, priority: sel.pri })
           .then(function (j) { if (j.ok) { div.remove(); renderBody(); toast('已记下'); } else toast('失败：' + (j.error || '')); })
           .catch(function () { toast('请求失败'); });
       };
@@ -731,16 +717,9 @@ window.__ModuleLoader__.load({
       if (!card) return;
       var div = document.createElement('div');
       div.className = 'dshmb-form';
-      var typeVal = entry.type || 'mistake';
-      var priVal = entry.priority === 'high' ? 'high' : 'normal';
+      var sel = { t: entry.type || 'mistake', pri: entry.priority === 'high' ? 'high' : 'normal' };
       div.innerHTML =
-        '<div class="dshmb-types">' +
-        ['mistake', 'fact', 'skill', 'pref'].map(function (t) {
-          return '<span class="dshmb-tchip' + (t === typeVal ? ' on' : '') + '" data-t="' + t + '">' + (TYPE_LABEL[t] || t) + '</span>';
-        }).join('') + '</div>' +
-        '<div class="dshmb-types" style="margin-top:0"><span style="font-size:11px;align-self:center">优先级</span>' +
-        '<span class="dshmb-tchip' + (priVal === 'high' ? ' on' : '') + '" data-pri="high">★高</span>' +
-        '<span class="dshmb-tchip' + (priVal !== 'high' ? ' on' : '') + '" data-pri="normal">普通</span></div>' +
+        chipsHtml(sel) +
         '<input class="dshmb-f-title" placeholder="标题（一句话）" value="' + esc(entry.title || '') + '">' +
         '<div class="dshmb-meta" style="margin:0">建议领域（slug，可改；留空=入库时再选）</div>' +
         '<input class="dshmb-f-domain" placeholder="领域 slug（可选）" value="' + esc(entry.domain || '') + '">' +
@@ -748,17 +727,7 @@ window.__ModuleLoader__.load({
         '<input class="dshmb-f-ev" placeholder="来源/证据（可选，msg#N 或说明）" value="' + esc(entry.evidence || '') + '">' +
         '<div style="display:flex;gap:8px"><button class="dshmb-act primary dshmb-f-ok">保存修改</button>' +
         '<button class="dshmb-act dshmb-f-no">取消</button></div>';
-      div.querySelectorAll('.dshmb-tchip').forEach(function (chip) {
-        chip.addEventListener('click', function () {
-          if (chip.dataset.t) {
-            typeVal = chip.dataset.t;
-            div.querySelectorAll('[data-t]').forEach(function (c) { c.classList.toggle('on', c === chip); });
-          } else if (chip.dataset.pri) {
-            priVal = chip.dataset.pri;
-            div.querySelectorAll('[data-pri]').forEach(function (c) { c.classList.toggle('on', c === chip); });
-          }
-        });
-      });
+      wireChips(div, sel);
       card.appendChild(div);
       div.querySelector('.dshmb-f-no').onclick = function () { div.remove(); };
       div.querySelector('.dshmb-f-ok').onclick = function () {
@@ -767,7 +736,7 @@ window.__ModuleLoader__.load({
         var content = div.querySelector('.dshmb-f-content').value.trim();
         var evidence = div.querySelector('.dshmb-f-ev').value.trim();
         if (!title || !content) { toast('标题和内容都要填'); return; }
-        post(API + '/candidates/update', { session: view.id, id: entry.id, type: typeVal, title: title, content: content, evidence: evidence, domain: domain, priority: priVal })
+        post(API + '/candidates/update', { session: view.id, id: entry.id, type: sel.t, title: title, content: content, evidence: evidence, domain: domain, priority: sel.pri })
           .then(function (j) { if (j.ok) { renderBody(); toast('已更新'); } else toast('失败：' + (j.error || '')); })
           .catch(function () { toast('请求失败'); });
       };
@@ -877,22 +846,12 @@ window.__ModuleLoader__.load({
       }
     }
 
-    var subs = new Set();
-    function useOpen() {
-      var st = React.useState(openFlag);
-      React.useEffect(function () {
-        subs.add(st[1]);
-        st[1](openFlag);
-        return function () { subs.delete(st[1]); };
-      }, []);
-      return st[0];
-    }
-
+    // 面板开关状态存在模块级 openFlag；按钮文案静态，不需要 React state——
+    // useOpen/subs 那套同步机制是死代码（effect 只在挂载时跑一次，subs 无人读取）。
     function Trigger() {
-      var open = useOpen();
       return h('button', {
         className: 'dshmb-btn', type: 'button', title: '记忆库：领域知识库，人审策展',
-        onClick: function (e) { e.preventDefault(); setOpen(!open); },
+        onClick: function (e) { e.preventDefault(); setOpen(!openFlag); },
       }, '🧠 记忆库');
     }
 
