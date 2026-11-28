@@ -20,7 +20,8 @@ import { chat as llmChat } from './lib/llm.js'
 import { discover } from './lib/github.js'
 
 export const name = 'memory-book'
-export const version = '0.1.0'
+// 与 package.json version 保持同步（cordis 展示用；改版本时两边都要动）
+export const version = '0.2.5'
 export const inject = ['tools', 'webServer', 'systemPrompt']
 
 const NEW_MEMORY_DIR = path.join(os.homedir(), '.dsh', 'memory-domains')
@@ -124,6 +125,9 @@ async function warmSessionMeta() {
     if (++sinceFlush >= 25) { flushMeta(); sinceFlush = 0 }
     await new Promise(r => setImmediate(r))   // 让出事件循环，不阻塞 API
   }
+  // 清理已删除会话的缓存条目——metaCache 只增不删会让 session-meta.json 慢性膨胀
+  const live = new Set(files.map(f => f.id))
+  for (const k of metaCache.keys()) if (!live.has(k)) metaCache.delete(k)
   if (dirty) flushMeta()
   } finally { warming = false }
 }
@@ -508,8 +512,11 @@ export function apply(ctx, config) {
   if (!cfg.enabled) { log('disabled by config'); return }
   log(`apply: memoryDir=${cfg.memoryDir} sessionsDir=${cfg.sessionsDir}`)
   fs.mkdirSync(cfg.memoryDir, { recursive: true })
-  const mig = store.migrateLegacy(cfg.memoryDir)
-  if (mig.migrated) log(`migrateLegacy: ${mig.migrated} 条存量记忆已迁移`)
+  // 迁移失败不能拖垮插件加载——坏数据降级为"不迁移"，用户仍能进面板手动处理
+  try {
+    const mig = store.migrateLegacy(cfg.memoryDir)
+    if (mig.migrated) log(`migrateLegacy: ${mig.migrated} 条存量记忆已迁移`)
+  } catch (e) { log('migrateLegacy 失败（已跳过）: ' + String(e?.message || e).slice(0, 200)) }
   primeMeta()
   warmSessionMeta().then(() => log('warmSessionMeta done')).catch(e => log('warmSessionMeta error ' + String(e).slice(0, 200)))
   ctx.effect(() => {

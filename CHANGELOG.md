@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.5] - 2026-11-28
+
+### Fixed
+
+- **残留守卫缺口**：`refreshSessions` catch 分支补 `hasTransientUI`；`pollReview` catch 与 `!ok` 统一走 5 次重试（一次 fetch 抖动不再放弃追踪）
+- **discover 防连点**：`discBusy` 锁，避免重复 LLM 调用+重复结果卡
+- **metaCache 慢性膨胀**：预热结束后清理已删除会话的缓存条目
+- **promotedIds 误伤**：已归档的全局副本不再隐藏领域原件（否则记忆在 all 检索凭空消失）
+- **readJson 静默丢数据**：domains.json 解析失败先备份为 `.corrupt-*` 再返回 fallback，防止下次写入覆盖损坏文件
+- **migrateLegacy 崩插件**：apply 中迁移失败降级为跳过，不再拖垮加载
+- **discover LLM 单点**：蒸馏失败降级用领域名直接搜，不再整体 502
+- `index.js` 导出 version 与 package.json 保持同步机制（本次 0.2.5）
+
 ## [0.2.4] - 2026-11-28
 
 ### Fixed

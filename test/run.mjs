@@ -281,6 +281,12 @@ t('distillQueries: JSON 数组优先 + 解释行被过滤', async () => {
   })
   assert.deepEqual(qs2, ['ros robot', 'stm32'])
 })
+t('distillQueries: LLM 失败降级为领域名', async () => {
+  const qs = await distillQueries({}, { name: '机器人控制', desc: 'x' }, {
+    chat: async () => { throw new Error('gateway down') },
+  })
+  assert.deepEqual(qs, ['机器人控制'])
+})
 t('discover: 蒸馏→搜索→去重→按 star 排序', async () => {
   const fakeFetch = async (url) => {
     const q = decodeURIComponent(url)

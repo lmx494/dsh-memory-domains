@@ -475,7 +475,7 @@ window.__ModuleLoader__.load({
         }
       }).catch(function () {
         toast('无法连接插件后端——确认 dsh-memory-domains 已启用。');
-        if (view.name === 'wall') bodyEl.innerHTML = '<div class="dshmb-tip">无法连接插件后端（/memory/api 无响应）。确认 dsh-memory-domains 已启用并重启 DSH。</div>';
+        if (view.name === 'wall' && !hasTransientUI()) bodyEl.innerHTML = '<div class="dshmb-tip">无法连接插件后端（/memory/api 无响应）。确认 dsh-memory-domains 已启用并重启 DSH。</div>';
       });
     }
 
@@ -526,7 +526,14 @@ window.__ModuleLoader__.load({
           toast('整理失败：' + (j.error || ''));
           syncBar(); renderBody();
         }
-      }).catch(function () { reviewJob = null; reviewSessionId = null; syncBar(); renderBody(); });
+      }).catch(function () {
+        // fetch 抛错（断网/宿主卡）与 !ok 同权：走同一套重试，别一次抖动就放弃追踪
+        pollReview.fails = (pollReview.fails || 0) + 1;
+        if (pollReview.fails < 5) { reviewTimer = setTimeout(function () { pollReview(job); }, 2000); return; }
+        pollReview.fails = 0;
+        reviewJob = null; reviewSessionId = null;
+        syncBar(); renderBody();
+      });
     }
 
     function cardOp(op, id, el) {
@@ -581,17 +588,21 @@ window.__ModuleLoader__.load({
      * 不做持久化——发现结果时效性强（star 数、repo 状态会变），存下来只会误导；
      * 想留的项目让用户自己 star/clone，插件不做"收藏"功能（那是另一个产品的事）。 */
 
+    var discBusy = false;   // 防连点：一次发现 = 一次 LLM 调用 + 5 次 GitHub 搜索
     function runDiscover(slug) {
-      if (!slug) return;
+      if (!slug || discBusy) return;
+      discBusy = true;
       var box = document.createElement('div');
       box.className = 'dshmb-card dshmb-disc';
       box.innerHTML = '<div class="dshmb-tip" style="padding:8px">🔍 AI 正在蒸馏检索词并搜索 GitHub…（约 10-30 秒）</div>';
       bodyEl.insertBefore(box, bodyEl.firstChild);
       post(API + '/discover', { domain: slug }).then(function (j) {
+        discBusy = false;
         if (view.name !== 'domain' || view.slug !== slug) { box.remove(); return; }
         if (!j.ok) { box.innerHTML = '<div class="dshmb-tip" style="padding:8px">发现失败：' + esc(j.error || '') + '</div>'; return; }
         box.innerHTML = discoverHtml(j);
       }).catch(function () {
+        discBusy = false;
         if (box.parentNode) box.innerHTML = '<div class="dshmb-tip" style="padding:8px">请求失败</div>';
       });
     }
