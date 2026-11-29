@@ -132,6 +132,18 @@ DSH profile 的 `package.json` 加依赖并列入 `dsh.profile.bundles`：
 - **文件化可审计**：jsonl 纯文本、可 diff、可手改、可版本控制；无向量库、无嵌入服务
 - **fail-open**：前端任何环节失败都不影响 DSH 主流程
 
+## 命名沿革
+
+历史命名不一致，排查时对照：
+
+| 位置 | 名字 | 说明 |
+|---|---|---|
+| 仓库目录 | `dsh-memory-book` | 本地插件目录名（历史遗留） |
+| npm 包 | `dsh-memory-domains` | package.json name，对外分发名 |
+| cordis 插件名 | `memory-book` | index.js `export const name`，cordis.patch.yml 引用，**勿改**（改名会断已装用户的插件注册） |
+| 数据目录 | `~/.dsh/memory-domains` | 新数据目录；`~/.dsh/memory-book` 为旧目录自动迁移源 |
+| 日志 | `~/.dsh/_local/memory-domains.log` | — |
+
 ## 与 workflow-engine 的关系
 
 `workflow-engine` 的 `mistakes.jsonl` + `learn.js` 是同一思想的领域实例（裁判 critique → AI 起草 → 人审入库）。本插件把它泛化成通用 agent 记忆层：轨迹源从"engine run 存档"换成"任意 DSH 会话"，组织从"会话/全局两级"升级为"领域/全局"知识库，检索从"pack 工具"换成"memory_search"。两者的 jsonl 格式同构，可互相迁移。

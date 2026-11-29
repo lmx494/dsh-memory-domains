@@ -13,6 +13,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { createRequire } from 'node:module'
 import { sessionsRoot, listSessions, listSessionFiles, readSession, parseSession, decodeZstdFrames, metaCache } from './lib/session-log.js'
 import * as store from './lib/store.js'
 import { reviewSession } from './lib/review.js'
@@ -20,8 +21,8 @@ import { chat as llmChat } from './lib/llm.js'
 import { discover } from './lib/github.js'
 
 export const name = 'memory-book'
-// 与 package.json version 保持同步（cordis 展示用；改版本时两边都要动）
-export const version = '0.2.11'
+// 版本号单一事实源：直接读 package.json，发版只改一处（cordis 展示用）
+export const version = createRequire(import.meta.url)('./package.json').version
 export const inject = ['tools', 'webServer', 'systemPrompt']
 
 const NEW_MEMORY_DIR = path.join(os.homedir(), '.dsh', 'memory-domains')
@@ -90,8 +91,13 @@ function finishJob(jobId, patch) {
 }
 
 const LOG_FILE = path.join(os.homedir(), '.dsh', '_local', 'memory-domains.log')
+const LOG_MAX = 512 * 1024   // 单代上限；超限滚动成 .1（只留一代，够排障用）
+try { fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true }) } catch { /* ok */ }
 function log(msg) {
-  try { fs.appendFileSync(LOG_FILE, new Date().toISOString() + ' ' + msg + '\n') } catch { /* ok */ }
+  try {
+    try { if (fs.statSync(LOG_FILE).size > LOG_MAX) fs.renameSync(LOG_FILE, `${LOG_FILE}.1`) } catch { /* 还没文件/滚动失败都无所谓 */ }
+    fs.appendFileSync(LOG_FILE, new Date().toISOString() + ' ' + msg + '\n')
+  } catch { /* ok */ }
 }
 
 /* ---- 会话元数据（标题/消息数）落盘缓存：首轮后台逐个解压预热，接口始终秒回 ---- */
@@ -270,7 +276,8 @@ const api = {
     if (dup) return { ok: true, job: dup[0], deduped: true }
     const data = readSession(CURRENT.sessionsDir, session)
     if (!data || !data.msgs.length) return jsonErr(404, '会话不存在或没有可读消息')
-    const jobId = `job-${Date.now().toString(36)}`
+    // 毫秒+随机后缀：两个会话同一毫秒启动也不会互相覆盖 job 状态
+    const jobId = `job-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
     reviewJobs.set(jobId, { id: jobId, state: 'running', session, started: Date.now() })
     // running 态兜底 TTL：客户端不轮询（关面板等）时 job 也不能在 Map 里永久滞留
     setTimeout(() => {

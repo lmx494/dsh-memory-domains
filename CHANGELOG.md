@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.2.12] - 2026-11-29
+
+### Fixed
+
+- **升级全局幂等漏洞**：全局副本被归档后再点「升级全局」，去重查询命中归档条目直接返回——前端提示成功但库里不可见。现在归档副本会被复活（status→active）
+- **升级副本沿用原 id**：`promoteToGlobal` 的 `rest` 把原条目 id 带进全局副本，「本会话记忆」视图把原件和副本显示成两张同 id 卡。副本现在分配新 id，溯源视图按 promoted_from_id 去重（与 searchMemories 口径一致）
+- **删除领域计数口径矛盾**：`deleteDomain` 统计含归档条目，而卡片用 `countDomainMemories` 只算 active——用户看到"0 条记忆"却删不掉。现在 active>0 报"还有记忆条目"，仅剩归档时报"还有 N 条归档记忆"并说明会一并清除
+- **jobId 毫秒碰撞**：`job-${Date.now().toString(36)}` 两个会话同一毫秒启动会互相覆盖 job 状态——加随机后缀
+- **日志可能整体静默失效**：`~/.dsh/_local/` 目录不存在时 `appendFileSync` 每次抛错被 catch 吞掉——启动时 mkdirSync 兜底；超 512KB 滚动成 `.1` 单代
+
+### Changed
+
+- `index.js` `export const version` 改为 `createRequire` 读 package.json——版本号单一事实源，发版只改一处
+- package.json 增加 `engines: node>=22.15`（`zlib.zstdDecompressSync` 的最低要求，老环境 import 阶段就能看懂报错）
+- README 新增「命名沿革」表：仓库目录 `dsh-memory-book` / npm 包 `dsh-memory-domains` / cordis 名 `memory-book` / 数据目录 `memory-domains` 的对应关系
+
 ## [0.2.11] - 2026-11-29
 
 ### Fixed

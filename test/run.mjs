@@ -106,6 +106,30 @@ t('promoteToGlobal: 重复升级幂等', () => {
   assert.equal(g1.id, g2.id)
   assert.equal(store.listMemories(DIR, 'global').length, 1)
 })
+t('promoteToGlobal: 副本新 id + 溯源去重 + 归档副本复活', () => {
+  fresh()
+  const d = store.addDomain(DIR, { name: 'd', desc: 'x' })
+  const m = store.addMemory(DIR, { scope: 'domain', domain: d.slug, title: 't', content: 'c', source_session: 'sessX' })
+  const g = store.promoteToGlobal(DIR, d.slug, m.id)
+  assert.notEqual(g.id, m.id)                                    // 副本不沿用原 id
+  assert.equal(store.listBySourceSession(DIR, 'sessX').length, 1) // 原件+副本不再显示成两张卡
+  // 全局副本被归档后再升级 → 复活（旧逻辑返回归档条目，前端提示成功但库里不可见）
+  store.updateMemory(DIR, 'global', null, g.id, { status: 'archived' })
+  const g2 = store.promoteToGlobal(DIR, d.slug, m.id)
+  assert.equal(g2.id, g.id)
+  assert.equal(g2.status, 'active')
+  assert.equal(store.listMemories(DIR, 'global').length, 1)
+})
+t('deleteDomain: 归档条目单独报数（与卡片 active 口径一致）', () => {
+  fresh()
+  const d = store.addDomain(DIR, { name: 'd', desc: 'x' })
+  const m = store.addMemory(DIR, { scope: 'domain', domain: d.slug, title: 't', content: 'c' })
+  store.updateMemory(DIR, 'domain', d.slug, m.id, { status: 'archived' })
+  assert.equal(store.countDomainMemories(DIR, d.slug), 0)   // 卡片显示 0 条
+  const r = store.deleteDomain(DIR, d.slug)
+  assert.equal(r.ok, false)
+  assert.match(r.error, /归档/)
+})
 t('updateMemory: scope/domain patch 被白名单拦截', () => {
   fresh()
   const d = store.addDomain(DIR, { name: 'd', desc: 'x' })
