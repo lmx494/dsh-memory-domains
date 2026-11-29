@@ -21,7 +21,7 @@ import { discover } from './lib/github.js'
 
 export const name = 'memory-book'
 // 与 package.json version 保持同步（cordis 展示用；改版本时两边都要动）
-export const version = '0.2.10'
+export const version = '0.2.11'
 export const inject = ['tools', 'webServer', 'systemPrompt']
 
 const NEW_MEMORY_DIR = path.join(os.homedir(), '.dsh', 'memory-domains')

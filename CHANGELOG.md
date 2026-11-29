@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.11] - 2026-11-29
+
+### Fixed
+
+- **「整理中」永久卡死（根因修复）**：client `fetch` 无超时——一条半开连接的 `/api/review/status` 请求永不 settle，`pollReview` 先 clearTimeout 再等回调重排，挂起=轮询链静默死亡，job 实际已完成但按钮永远「整理中」。实测日志：02:42:29 最后一次轮询成功后再无请求，草稿已落盘。GET 类请求统一 `AbortSignal.timeout(15s)`，超时走 catch→pollFail 重试自愈；POST 默认 90s（discover 显式放宽 150s）
+
 ## [0.2.10] - 2026-11-28
 
 ### Fixed

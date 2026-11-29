@@ -132,7 +132,15 @@ window.__ModuleLoader__.load({
     var pickState = null;                   // {session,id} 正在选入库目标的草稿
 
     // 调用方一律传完整路径（API + '/xxx'），这里不再拼前缀——避免 /memory/api/memory/api 双前缀。
+    // 【取舍】GET 类请求统一 15s 超时：fetch 没有默认超时，一条半开连接的请求会让
+    // promise 永不 settle——pollReview 正是先 clearTimeout 再等回调重排，挂起=轮询链
+    // 永久静默死亡（实测踩过：job 已完成、按钮永远「整理中」）。超时后走 catch→pollFail 重试。
+    var GET_TIMEOUT_MS = 15000;
     function api(path, opts) {
+      opts = opts || {};
+      if (!opts.signal && (!opts.method || opts.method === 'GET')) {
+        opts.signal = AbortSignal.timeout(GET_TIMEOUT_MS);
+      }
       return fetch(path, opts).then(function (r) {
         // 后端错误也返回 JSON {ok:false}（403/404/500 都走 json()），只有代理/宿主
         // 返回的 HTML 错误页才会让 r.json() 炸——把它翻译成带状态码的错误，
@@ -140,8 +148,13 @@ window.__ModuleLoader__.load({
         return r.json().catch(function () { throw new Error('HTTP ' + r.status + ' 非 JSON 响应'); });
       });
     }
-    function post(path, body) {
-      return api(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });
+    function post(path, body, timeoutMs) {
+      // POST 也给超时（默认 90s）——挂起的写请求同样会无声卡死；discover 的
+      // LLM 蒸馏+5 次 GitHub 搜索最坏 ~2 分钟，调用方显式放宽
+      return api(path, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body || {}), signal: AbortSignal.timeout(timeoutMs || 90000),
+      });
     }
     function toast(msg) {
       ensureRoot();
@@ -623,7 +636,7 @@ window.__ModuleLoader__.load({
       box.className = 'dshmb-card dshmb-disc';
       box.innerHTML = '<div class="dshmb-tip" style="padding:8px">🔍 AI 正在蒸馏检索词并搜索 GitHub…（约 10-30 秒）</div>';
       bodyEl.insertBefore(box, bodyEl.firstChild);
-      post(API + '/discover', { domain: slug }).then(function (j) {
+      post(API + '/discover', { domain: slug }, 150000).then(function (j) {
         if (view.name !== 'domain' || view.slug !== slug) { box.remove(); return; }
         // 用户中途离开又回到同一领域：renderBody 已把 box 摘掉——重新挂回顶部，别让结果凭空消失
         if (!box.parentNode) bodyEl.insertBefore(box, bodyEl.firstChild);
