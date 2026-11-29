@@ -132,7 +132,12 @@ window.__ModuleLoader__.load({
 
     // 调用方一律传完整路径（API + '/xxx'），这里不再拼前缀——避免 /memory/api/memory/api 双前缀。
     function api(path, opts) {
-      return fetch(path, opts).then(function (r) { return r.json(); });
+      return fetch(path, opts).then(function (r) {
+        // 后端错误也返回 JSON {ok:false}（403/404/500 都走 json()），只有代理/宿主
+        // 返回的 HTML 错误页才会让 r.json() 炸——把它翻译成带状态码的错误，
+        // 让 catch 能区分"接口没注册/网关挂了"和"业务返回 ok:false"
+        return r.json().catch(function () { throw new Error('HTTP ' + r.status + ' 非 JSON 响应'); });
+      });
     }
     function post(path, body) {
       return api(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });
@@ -574,6 +579,16 @@ window.__ModuleLoader__.load({
       if (op === 'editcand') {
         var ce2 = candCache[id];
         if (ce2) showCandidateForm(ce2);
+        return;
+      }
+      // 草稿丢弃走独立路由——和已入库记忆的 del 语义不同（一个删草稿，一个删正式条目）
+      if (op === 'reject') {
+        post(API + '/candidates/reject', { session: view.id, id: id })
+          .then(function (j) {
+            if (!j.ok) { toast('丢弃失败：' + (j.error || '')); return; }
+            toast('已丢弃');
+            renderBody();
+          }).catch(function () { toast('请求失败'); });
         return;
       }
       var scope = el && el.dataset.scope ? el.dataset.scope : (view.name === 'global' ? 'global' : 'domain');

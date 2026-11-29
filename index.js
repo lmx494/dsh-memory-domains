@@ -21,7 +21,7 @@ import { discover } from './lib/github.js'
 
 export const name = 'memory-book'
 // 与 package.json version 保持同步（cordis 展示用；改版本时两边都要动）
-export const version = '0.2.8'
+export const version = '0.2.9'
 export const inject = ['tools', 'webServer', 'systemPrompt']
 
 const NEW_MEMORY_DIR = path.join(os.homedir(), '.dsh', 'memory-domains')
@@ -116,11 +116,18 @@ async function warmSessionMeta() {
     for (const f of files) {
       const cur = metaCache.get(f.id)
       if (cur && cur.size === f.size && cur.mtime === f.mtime) continue
+      let entry
       try {
         const data = parseSession(decodeZstdFrames(fs.readFileSync(f.file)))
-        metaCache.set(f.id, { size: f.size, mtime: f.mtime, title: data.title, cwd: data.cwd, msgs: data.msgs.length })
-        dirty = true
-      } catch { /* 解不出跳过 */ }
+        entry = { size: f.size, mtime: f.mtime, title: data.title, cwd: data.cwd, msgs: data.msgs.length }
+      } catch {
+        // 解不出的会话也必须占位缓存——否则它永远 pending>0，前端每 6s 轮询
+        // 都触发一轮全量重解压（实测 4 分钟 71 次请求的元凶）。文件 size/mtime
+        // 变了指纹失配会自然重试，failed 标记仅作可读性说明。
+        entry = { size: f.size, mtime: f.mtime, title: '', cwd: '', msgs: 0, failed: true }
+      }
+      metaCache.set(f.id, entry)
+      dirty = true
       if (++sinceFlush >= 25) { flushMeta(); sinceFlush = 0 }
       await new Promise(r => setImmediate(r))   // 让出事件循环，不阻塞 API
     }

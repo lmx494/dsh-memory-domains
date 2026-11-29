@@ -323,6 +323,21 @@ t('discover: 单词搜索失败不拖垮整体', async () => {
   } finally { globalThis.fetch = oldFetch }
 })
 
+t('readJsonl: 坏行触发 .corrupt 备份且条目不丢', () => {
+  fresh()
+  const d = store.addDomain(DIR, { name: 'jsonltest', desc: 'x' })
+  const f = path.join(DIR, 'domains', `${d.slug}.jsonl`)
+  store.addMemory(DIR, { scope: 'domain', domain: d.slug, type: 'fact', title: '好行', content: 'c' })
+  fs.appendFileSync(f, '{"broken json\n')   // 注入坏行
+  const list = store.listMemories(DIR, 'domain', d.slug)
+  assert.equal(list.length, 1)               // 好行还在
+  const corrupt = fs.readdirSync(path.dirname(f)).filter(x => x.includes('.corrupt-'))
+  assert.equal(corrupt.length, 1)            // 原文件留了备份
+  // 自愈后重读不再产生新备份
+  store.listMemories(DIR, 'domain', d.slug)
+  assert.equal(fs.readdirSync(path.dirname(f)).filter(x => x.includes('.corrupt-')).length, 1)
+})
+
 await chain
 console.log(`\n${pass} passed, ${fail} failed`)
 fs.rmSync(DIR, { recursive: true, force: true })

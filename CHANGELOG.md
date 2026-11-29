@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.9] - 2026-11-28
+
+### Fixed
+
+- **草稿「✗ 丢弃」按钮失灵**：前端渲染了 `data-op="reject"` 但 `cardOp` 没有对应分支，点击静默无反应——补上 `POST /api/candidates/reject` 调用（后端路由本已存在）
+- **JSONL 坏行静默丢条目**：`readJsonl` 解析失败的行直接被过滤且无备份——现在与 `readJson` 同策略：先留 `.corrupt-<ts>` 备份原文件，再把干净行原子写回
+- **坏会话文件导致永久轮询**：`warmSessionMeta`/`listSessions` 对解压失败的会话不写缓存，占位缺失使 `pending` 永远 >0，前端每 6s 轮询触发全量重解压——失败条目也按 size/mtime 指纹缓存（文件变动自然重试）
+
+### Changed
+
+- `api()` 对非 JSON 响应（代理/宿主 HTML 错误页）抛出带 HTTP 状态码的错误，区分"接口未注册"与业务 `ok:false`
+
 ## [0.2.8] - 2026-11-28
 
 ### Fixed
