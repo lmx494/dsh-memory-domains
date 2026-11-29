@@ -8,6 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import * as store from '../lib/store.js'
 import { parseDrafts, buildTrajectory, buildReviewPrompt } from '../lib/review.js'
+import { parseSession } from '../lib/session-log.js'
 import { distillQueries, discover } from '../lib/github.js'
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'dshmb-test-'))
@@ -336,6 +337,39 @@ t('readJsonl: 坏行触发 .corrupt 备份且条目不丢', () => {
   // 自愈后重读不再产生新备份
   store.listMemories(DIR, 'domain', d.slug)
   assert.equal(fs.readdirSync(path.dirname(f)).filter(x => x.includes('.corrupt-')).length, 1)
+})
+
+t('parseSession: 标题/消息/tool 配对', () => {
+  const lines = [
+    JSON.stringify({ type: 'session', cwd: '/tmp/x', createdAt: 1 }),
+    JSON.stringify({ type: 'session/title', data: { title: '测试会话' } }),
+    JSON.stringify({ type: 'user/message', seq: 1, data: { content: [{ type: 'text', text: '你好' }] } }),
+    JSON.stringify({ type: 'tool/call', seq: 2, data: { callId: 'c1', name: 'bash', arguments: '{"cmd":"ls"}' } }),
+    JSON.stringify({ type: 'tool/result', seq: 3, data: { message: { toolCallId: 'c1', content: [{ type: 'text', text: 'a.txt' }] } } }),
+    JSON.stringify({ type: 'assistant/message', seq: 4, data: { message: { content: [{ type: 'text', text: '完成' }] } } }),
+    'not json',
+  ].join('\n')
+  const s = parseSession(lines)
+  assert.equal(s.title, '测试会话')
+  assert.equal(s.cwd, '/tmp/x')
+  assert.equal(s.msgs.length, 3)                     // user + tool(配对合成) + assistant，坏行跳过
+  assert.equal(s.msgs[1].role, 'tool')
+  assert.ok(s.msgs[1].text.includes('[bash]'))
+  assert.ok(s.msgs[1].text.includes('a.txt'))
+})
+t('store: 路径穿越 key 被拒', () => {
+  fresh()
+  assert.throws(() => store.listMemories(DIR, 'domain', '../escape'), /非法/)
+  assert.throws(() => store.listCandidates(DIR, '../../x'), /非法/)
+  assert.throws(() => store.addMemory(DIR, { scope: 'domain', domain: '..', title: 't', content: 'c' }), /非法|不存在/)
+})
+t('searchMemories: 空 query 按 created_at 倒序', () => {
+  fresh()
+  const d = store.addDomain(DIR, { name: 'd', desc: 'x' })
+  store.addMemory(DIR, { scope: 'domain', domain: d.slug, title: '旧', content: 'c', created_at: '2020-01-01T00:00:00Z' })
+  store.addMemory(DIR, { scope: 'domain', domain: d.slug, title: '新', content: 'c', created_at: '2026-01-01T00:00:00Z' })
+  const r = store.searchMemories(DIR, { scope: 'domain', domain: d.slug })
+  assert.equal(r[0].title, '新')
 })
 
 await chain

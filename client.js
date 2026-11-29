@@ -126,6 +126,7 @@ window.__ModuleLoader__.load({
     var sessions = [];
     var domains = [];                       // [{slug,name,desc,count}]
     var reviewJob = null, reviewTimer = null, reviewSessionId = null;
+    var sessTimer = null;                     // refreshSessions 的预热重试定时器
     var showAllSessions = false, warmTries = 0;
     var candCache = {};                     // 草稿 id → 条目
     var pickState = null;                   // {session,id} 正在选入库目标的草稿
@@ -249,17 +250,21 @@ window.__ModuleLoader__.load({
 
     /* ------------------------------------------------------------ 渲染 */
 
+    // 顶层表单（直接挂 bodyEl 的）——卡片内嵌的候选编辑表单不算
+    function topForms() {
+      var out = [];
+      if (bodyEl) bodyEl.querySelectorAll('.dshmb-form').forEach(function (f) {
+        if (f.parentNode === bodyEl) out.push(f);
+      });
+      return out;
+    }
+
     function renderBody() {
       // 【取舍】表单里是用户输入，任何重渲染都不许杀：先摘出顶层 .dshmb-form，
       // 渲染完倒序插回最前（保持原有上下顺序）。卡片内嵌的候选编辑表单不保留——
       // 它绑定的卡片本身会被重建，摘出来反而错位。hasTransientUI 守卫仍保留，
       // 但它只是"防抖动"优化（避免打字时卡片重排），不再是正确性依赖。
-      var keep = [];
-      if (bodyEl) {
-        bodyEl.querySelectorAll('.dshmb-form').forEach(function (f) {
-          if (f.parentNode === bodyEl) keep.push(f);
-        });
-      }
+      var keep = topForms();
       bodyEl.innerHTML = '';
       if (view.name === 'wall') { renderWall(); }
       else if (view.name === 'global') { renderMemories({ scope: 'global' }); }
@@ -271,10 +276,7 @@ window.__ModuleLoader__.load({
     // 显式导航离开上下文时丢弃顶层表单——表单属于创建它的视图，
     // 留着会在别的视图里"错位提交"（数据不错但用户会困惑）。
     function dropTopForms() {
-      if (!bodyEl) return;
-      bodyEl.querySelectorAll('.dshmb-form').forEach(function (f) {
-        if (f.parentNode === bodyEl) f.remove();
-      });
+      topForms().forEach(function (f) { f.remove(); });
     }
 
     /* ---- 卡片墙 ---- */
@@ -488,7 +490,7 @@ window.__ModuleLoader__.load({
         // 后台还在预热标题时，隔几秒再拉一次让标题渐进出现（最多 8 次）
         if ((j.pending || 0) > 0 && warmTries < 8 && view.name === 'wall') {
           warmTries++;
-          setTimeout(refreshSessions, 6000);
+          sessTimer = setTimeout(refreshSessions, 6000);
         } else {
           warmTries = 0;
         }
@@ -623,6 +625,8 @@ window.__ModuleLoader__.load({
       bodyEl.insertBefore(box, bodyEl.firstChild);
       post(API + '/discover', { domain: slug }).then(function (j) {
         if (view.name !== 'domain' || view.slug !== slug) { box.remove(); return; }
+        // 用户中途离开又回到同一领域：renderBody 已把 box 摘掉——重新挂回顶部，别让结果凭空消失
+        if (!box.parentNode) bodyEl.insertBefore(box, bodyEl.firstChild);
         if (!j.ok) { box.innerHTML = '<div class="dshmb-tip" style="padding:8px">发现失败：' + esc(j.error || '') + '</div>'; return; }
         box.innerHTML = discoverHtml(j);
       }).catch(function () {
@@ -663,6 +667,7 @@ window.__ModuleLoader__.load({
         '<button class="dshmb-act primary dshmb-f-ok" type="button">' + (existing ? '保存' : '创建领域') + '</button>' +
         '<button class="dshmb-act dshmb-f-no" type="button">取消</button></div>';
       if (existing) div.querySelector('.dshmb-f-desc').value = existing.desc || '';
+      topForms().forEach(function (f) { f.remove(); });   // 同一时刻只留一个顶层表单，防连点叠加
       bodyEl.insertBefore(div, bodyEl.firstChild);
       div.querySelector('.dshmb-f-no').onclick = function () { div.remove(); };
       div.querySelector('.dshmb-f-ai').onclick = function () {
@@ -732,6 +737,7 @@ window.__ModuleLoader__.load({
         '<div style="display:flex;gap:8px"><button class="dshmb-act primary dshmb-f-ok">保存</button>' +
         '<button class="dshmb-act dshmb-f-no">取消</button></div>';
       wireChips(div, sel);
+      topForms().forEach(function (f) { f.remove(); });
       bodyEl.insertBefore(div, bodyEl.firstChild);
       div.querySelector('.dshmb-f-no').onclick = function () { div.remove(); };
       div.querySelector('.dshmb-f-ok').onclick = function () {
@@ -881,6 +887,7 @@ window.__ModuleLoader__.load({
       } else if (rootEl) {
         rootEl.classList.remove('dshmb-on');
         clearTimeout(reviewTimer);
+        clearTimeout(sessTimer);   // 面板关了预热重试也停——否则在隐藏 DOM 上空转
       }
     }
 

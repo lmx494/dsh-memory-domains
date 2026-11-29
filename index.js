@@ -21,7 +21,7 @@ import { discover } from './lib/github.js'
 
 export const name = 'memory-book'
 // 与 package.json version 保持同步（cordis 展示用；改版本时两边都要动）
-export const version = '0.2.9'
+export const version = '0.2.10'
 export const inject = ['tools', 'webServer', 'systemPrompt']
 
 const NEW_MEMORY_DIR = path.join(os.homedir(), '.dsh', 'memory-domains')
@@ -143,8 +143,8 @@ async function warmSessionMeta() {
   } finally { warming = false }
 }
 
-function sessionsPending() {
-  return listSessionFiles(CURRENT.sessionsDir).filter(f => {
+function sessionsPending(files) {
+  return files.filter(f => {
     const c = metaCache.get(f.id)
     return !(c && c.size === f.size && c.mtime === f.mtime)
   }).length
@@ -180,13 +180,14 @@ const api = {
   // GET /api/sessions — 会话清单（秒回：标题走缓存，pending>0 表示后台还在预热）
   'GET /api/sessions': async () => {
     // 预热只在 apply 跑一次；运行期新会话靠这里自愈（pending>0 时补一轮，幂等+防重入）。
-    // sessionsPending 内部要全量 stat 会话目录——算一次存变量，别重复调。
-    const pending = sessionsPending()
+    // stat 一遍目录两个函数共用——sessionsPending/listSessions 各扫一遍太浪费。
+    const files = listSessionFiles(CURRENT.sessionsDir)
+    const pending = sessionsPending(files)
     if (pending > 0) warmSessionMeta().catch(() => {})
     return {
     ok: true,
     pending,
-    sessions: listSessions(CURRENT.sessionsDir, { parseTitles: false }).map(s => ({
+    sessions: listSessions(CURRENT.sessionsDir, { parseTitles: false, files }).map(s => ({
       id: s.id, title: s.title || s.id,
       cwd: s.cwd ? String(s.cwd).split(/[\\/]/).pop() : '',   // 只回 basename，不泄整机路径
       ws: s.ws, mtime: s.mtime, msgs: s.msgs,
@@ -471,8 +472,16 @@ const TOOL = {
       type: String(args.type || ''),
       limit: Math.min(50, Math.max(1, Number(args.limit) || 10)),
     })
+    // 【取舍】返回给 agent 的命中要"瘦"：完整 entry 带 history（20 条快照）和 8000 字
+    // content，10 条命中能塞进 10 万 token——agent 只需要判断"值不值得看"，
+    // 所以剥掉 history、content 截 1500 字（仍远超扫读所需），要全文让用户去面板看。
+    const slim = hits.map(e => ({
+      id: e.id, type: e.type, scope: e.scope, domain: e.domain, priority: e.priority,
+      title: e.title, content: String(e.content || '').slice(0, 1500),
+      evidence: e.evidence, source: e.source, created_at: e.created_at,
+    }))
     const domains = store.listDomains(CURRENT.memoryDir).map(d => ({ slug: d.slug, name: d.name, desc: d.desc }))
-    return { hits, domains, note: hits.length ? '' : `记忆库无命中：query="${args.query}"。未命中≠没有相关经验——可建议用户整理记忆或手动记录` }
+    return { hits: slim, domains, note: slim.length ? '' : `记忆库无命中：query="${args.query}"。未命中≠没有相关经验——可建议用户整理记忆或手动记录` }
   },
   presentCall: (args) => ({ card: 'generic', title: 'memory_search', rawInput: { query: String(args.query ?? '').slice(0, 120) } }),
 }

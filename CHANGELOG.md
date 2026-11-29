@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.2.10] - 2026-11-28
+
+### Fixed
+
+- **memory_search 上下文膨胀**：命中返回完整 entry（含 history 20 条快照 + 8000 字 content），10 条命中可塞入 10 万+ token——改为瘦身结构（剥 history、content 截 1500 字），agent 只需判断"值不值得看"
+- **路径穿越防护**：`domainFileFor`/`candFileFor` 的 slug/session 参数直拼文件路径，API 入参可达——加 safeKey 校验拒绝 `/`、`\`、`..`
+- **空查询截断藏最新条目**：`searchMemories` 空 query 按文件顺序 slice，超 limit 时最新记忆不可见——改 created_at 倒序
+- **discover 结果丢失**：请求途中离开又回到同一领域，renderBody 摘掉结果卡后响应回来只更新 detached 节点——现在重新挂回顶部
+- **预热轮询定时器不随关面板清理**：面板关闭后 6s 重试仍在隐藏 DOM 上空转——sessTimer 随 setOpen(false) 清除
+- **顶层表单可叠加**：连点「＋添加」/「新建领域」会堆多个表单——新表单插入前清掉已有顶层表单
+
+### Changed
+
+- `GET /api/sessions` 的 `sessionsPending`/`listSessions` 共用一次 `listSessionFiles`（原各 stat 一遍目录）
+- `buildReviewPrompt` 领域清单封顶 15 条（与 systemPrompt 注入同规格）
+- `acceptCandidate` 剥掉草稿冗余的 `session` 字段（正式条目用 `source_session`）；history 快照不再记恒等于文件 slug 的 `domain`
+- `slugify` 截断后再收一次首尾 `-`；`listSessions` 支持传入预取 files
+
 ## [0.2.9] - 2026-11-28
 
 ### Fixed
