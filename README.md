@@ -62,7 +62,7 @@ session-meta.json         会话标题/消息数缓存（后台预热，落盘�
 settings.json             本机覆盖配置（不进 git，见下）
 ```
 
-**目录迁移**：旧版数据目录 `~/.dsh/memory-book/` 在首次启动时自动整体改名为 `~/.dsh/memory-domains/`（含 settings.json），只跑一次。
+
 
 **存量迁移**：首次启动自动把旧版 `sessions/*.jsonl` 条目迁移——带 domain 标签的归入同名领域（描述占位待补），无标签的进全局；幂等，只跑一次。
 

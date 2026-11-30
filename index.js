@@ -25,11 +25,11 @@ export const name = 'memory-book'
 export const version = createRequire(import.meta.url)('./package.json').version
 export const inject = ['tools', 'webServer', 'systemPrompt']
 
-const NEW_MEMORY_DIR = path.join(os.homedir(), '.dsh', 'memory-domains')
-const OLD_MEMORY_DIR = path.join(os.homedir(), '.dsh', 'memory-book')
+const NEW_MEMORY_DIR = path.join(os.homedir(), '.dsh', 'memory-domains')//传的默认路径
 
-const GATEWAY_PORT = (() => { const p = parseInt(process.env.DSH_OPENAI_GATEWAY_PORT || '', 10); return p >= 1 && p <= 65535 ? p : 8326 })()
 
+const GATEWAY_PORT = (() => { const p = parseInt(process.env.DSH_OPENAI_GATEWAY_PORT || '', 10); return p >= 1 && p <= 65535 ? p : 8326 })()//默认端口
+//这个就是读取整个网关，（）这个就是箭头函数 ，因为参数没有，函数外面包一个括号，就是告诉这个函数这是一个语句，后面加个括号直接执行
 const DEFAULTS = {
   enabled: true,
   baseUrl: `http://127.0.0.1:${GATEWAY_PORT}/v1`,   // dsh-our-free-model 内置 openai-gateway
@@ -37,19 +37,21 @@ const DEFAULTS = {
   apiKey: '',
   reviewModel: 'gpt-4o-mini',
   reviewTimeoutMs: 180_000,
-  memoryDir: '',                    // 空 → ~/.dsh/memory-domains（旧版 memory-book 自动迁移）
-  sessionsDir: '',                  // 空 → ~/.dsh/sessions
+  memoryDir: '',                    // 记忆库存在哪里
+  sessionsDir: '',                  // 会话日志从哪读
   githubToken: '',                  // 空 → 匿名 GitHub 搜索（限流低）；也认环境变量 GITHUB_TOKEN
 }
 
 // Node 不展开 ~，配置里写 ~/... 会静默读不到文件——这里统一展开
+//fs需要的路径展开去读写文件的一个类包含很多方法
 function expandHome(p) {
   const s = String(p || '')
-  if (s === '~') return os.homedir()
+  if (s === '~') return os.homedir()//波浪线经常当作主目录然后这个就是展开
   if (s.startsWith('~/') || s.startsWith('~\\')) return path.join(os.homedir(), s.slice(2))
-  return s
-}
+    //slice很显然就是砍掉前两个可能是反斜线的，join就是把主目录和后面的绝对路径拼接在一起
 
+  return s
+}//这个函数就是因为fs本身不支持展开~，所以这里就手动展开一下，而用户配置文件的习惯都有可能
 // cordis.patch.yml 里的 config 是随仓库分发的通用默认；
 // 本机差异（网关地址/模型名/密钥路径）放 memoryDir/settings.json，优先级最高、不进 git。
 function loadLocalSettings(memoryDir) {
@@ -64,9 +66,7 @@ function mergeConfig(raw = {}) {
   const cfg = { ...DEFAULTS, ...raw }
   cfg.memoryDir = expandHome(cfg.memoryDir) || NEW_MEMORY_DIR
   // 一次性目录迁移：用默认新路径且旧目录还在、数据未搬过 → 整体 rename（settings.json 一起走）
-  if (cfg.memoryDir === NEW_MEMORY_DIR && !fs.existsSync(NEW_MEMORY_DIR) && fs.existsSync(OLD_MEMORY_DIR)) {
-    try { fs.renameSync(OLD_MEMORY_DIR, NEW_MEMORY_DIR); log(`memoryDir 迁移: ${OLD_MEMORY_DIR} → ${NEW_MEMORY_DIR}`) } catch (e) { log('memoryDir 迁移失败: ' + e.message) }
-  }
+  
   const local = loadLocalSettings(cfg.memoryDir)
   for (const k of ['enabled', 'baseUrl', 'apiKeyFile', 'apiKey', 'reviewModel', 'reviewTimeoutMs', 'memoryDir', 'sessionsDir', 'githubToken']) {
     if (local[k] !== undefined) cfg[k] = local[k]
