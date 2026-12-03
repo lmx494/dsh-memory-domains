@@ -62,7 +62,7 @@ session-meta.json         会话标题/消息数缓存（后台预热，落盘�
 settings.json             本机覆盖配置（不进 git，见下）
 ```
 
-
+**目录迁移**：旧版数据目录 `~/.dsh/memory-book/` 在首次启动时自动整体改名为 `~/.dsh/memory-domains/`（含 settings.json），只跑一次。
 
 **存量迁移**：首次启动自动把旧版 `sessions/*.jsonl` 条目迁移——带 domain 标签的归入同名领域（描述占位待补），无标签的进全局；幂等，只跑一次。
 
@@ -131,18 +131,6 @@ DSH profile 的 `package.json` 加依赖并列入 `dsh.profile.bundles`：
 - **领域描述即路标**：描述必填且面向"任务是否属于此领域"的判断来写；AI 检索靠领域地图+关键词，不做向量检索
 - **文件化可审计**：jsonl 纯文本、可 diff、可手改、可版本控制；无向量库、无嵌入服务
 - **fail-open**：前端任何环节失败都不影响 DSH 主流程
-
-## 命名沿革
-
-历史命名不一致，排查时对照：
-
-| 位置 | 名字 | 说明 |
-|---|---|---|
-| 仓库目录 | `dsh-memory-book` | 本地插件目录名（历史遗留） |
-| npm 包 | `dsh-memory-domains` | package.json name，对外分发名 |
-| cordis 插件名 | `memory-book` | index.js `export const name`，cordis.patch.yml 引用，**勿改**（改名会断已装用户的插件注册） |
-| 数据目录 | `~/.dsh/memory-domains` | 新数据目录；`~/.dsh/memory-book` 为旧目录自动迁移源 |
-| 日志 | `~/.dsh/_local/memory-domains.log` | — |
 
 ## 与 workflow-engine 的关系
 
