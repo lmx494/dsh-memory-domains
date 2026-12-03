@@ -130,6 +130,8 @@ window.__ModuleLoader__.load({
     var showAllSessions = false, warmTries = 0;
     var candCache = {};                     // 草稿 id → 条目
     var pickState = null;                   // {session,id} 正在选入库目标的草稿
+    var lastViewKey = null;                 // 上次渲染的视图指纹——变了归零滚动
+    var pendingScroll = null;               // {key,top} 同视图重渲待恢复的滚动位置
 
     // 调用方一律传完整路径（API + '/xxx'），这里不再拼前缀——避免 /memory/api/memory/api 双前缀。
     // 【取舍】GET 类请求统一 15s 超时：fetch 没有默认超时，一条半开连接的请求会让
@@ -272,18 +274,38 @@ window.__ModuleLoader__.load({
       return out;
     }
 
+    function viewKey() {
+      return view.name + '|' + (view.slug || view.id || '') + '|' + sessTab;
+    }
+
+    // bodyEl 自身是滚动容器（overflow:auto）：innerHTML='' 会让 scrollHeight 塌缩、
+    // scrollTop 被钳到 0——同视图重渲（入库/丢弃/编辑/整理完成）必须把位置存下来，
+    // 否则用户被"升"到顶部（实测 bug：草稿超一屏时点入库跳回页首）。
+    // 内容可能异步到达（fetchInto），恢复值先挂 pendingScroll，由内容落地后应用一次。
+    function applyPendingScroll() {
+      if (!pendingScroll || pendingScroll.key !== viewKey()) return;
+      bodyEl.scrollTop = pendingScroll.top;
+      pendingScroll = null;   // 只恢复一次——之后用户滚动不再被拽回
+    }
+
     function renderBody() {
       // 【取舍】表单里是用户输入，任何重渲染都不许杀：先摘出顶层 .dshmb-form，
       // 渲染完倒序插回最前（保持原有上下顺序）。卡片内嵌的候选编辑表单不保留——
       // 它绑定的卡片本身会被重建，摘出来反而错位。hasTransientUI 守卫仍保留，
       // 但它只是"防抖动"优化（避免打字时卡片重排），不再是正确性依赖。
       var keep = topForms();
+      var key = viewKey();
+      var same = key === lastViewKey;
+      var st = same ? bodyEl.scrollTop : 0;
+      lastViewKey = key;
+      pendingScroll = same ? { key: key, top: st } : null;
       bodyEl.innerHTML = '';
       if (view.name === 'wall') { renderWall(); }
       else if (view.name === 'global') { renderMemories({ scope: 'global' }); }
       else if (view.name === 'domain') { renderMemories({ scope: 'domain', domain: view.slug }); }
       else { renderSessionView(); }
       for (var i = keep.length - 1; i >= 0; i--) bodyEl.insertBefore(keep[i], bodyEl.firstChild);
+      if (view.name === 'wall') applyPendingScroll();   // wall 同步渲染，内容已在；其余视图等 fetchInto 落地
     }
 
     // 显式导航离开上下文时丢弃顶层表单——表单属于创建它的视图，
@@ -369,6 +391,7 @@ window.__ModuleLoader__.load({
         box.innerHTML = (j && j.ok) ? okHtml(j)
           : '<div class="dshmb-tip">加载失败：' + esc((j && j.error) || '接口无响应') + '</div>';
         tip.replaceWith(box);
+        applyPendingScroll();   // 异步内容落地后恢复同视图重渲前的滚动位置
       }).catch(function () { tip.textContent = failMsg || '无法连接插件后端。'; });
     }
 
