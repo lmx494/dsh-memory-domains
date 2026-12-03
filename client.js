@@ -559,8 +559,10 @@ window.__ModuleLoader__.load({
         reviewJob = null; reviewSessionId = null;
         if (j.state === 'done') {
           toast(j.drafts > 0 ? ('整理完成：' + j.drafts + ' 条草稿待审') : '这次没有值得记的内容');
-          if (view.name === 'session' && view.id === sid) { sessTab = 'cand'; renderBody(); }
-          else { syncBar(); renderBody(); }   // 卡片墙/其它视图也要恢复按钮
+          // 整理按钮有两处（顶部栏 syncBar + 会话卡 renderBody）——只刷 body 会让
+          // 顶部栏永远卡「整理中」，必须两个都刷
+          if (view.name === 'session' && view.id === sid) sessTab = 'cand';
+          syncBar(); renderBody();
         } else {
           toast('整理失败：' + (j.error || ''));
           syncBar(); renderBody();
