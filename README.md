@@ -1,5 +1,147 @@
 # dsh-memory-domains
 
+[中文文档](#中文文档)
+
+A human-curated agent memory library — a local plugin for DeepSeek Harness (DSH), organized as a **domain-centric** knowledge base.
+
+Core discipline: **the AI never writes memories on its own**. Organizing, promoting, and archiving are all triggered by explicit user actions; the AI only drafts, and nothing enters the store until a human approves it.
+
+## What it is
+
+Manages "context memories" (memories injected into context) across four types:
+
+| Type | Content | Example |
+|---|---|---|
+| `mistake` lesson | Negative knowledge: what not to do | "Baud rate must be 115200; 9600 garbles output" |
+| `fact` fact | Domain knowledge | "MCU register base address 0x4000_0000" |
+| `skill` skill | Process/template | "Five-step procedure for integrating a new sensor" |
+| `pref` preference | User conventions | "Reply in Chinese, conclusion first" |
+
+Each memory also carries a **priority** `priority`: `high` (★ high — pitfalls / hard constraints / strong preferences) or default `normal`. The AI suggests it when drafting and humans can change it (in the accept picker, the edit form, or via the toggle on stored cards); `memory_search` applies a ×1.5 ranking boost to `high` entries.
+
+Three-level organization:
+
+- **Domains** (primary unit): `domains/<slug>.jsonl` + a `domains.json` registry. Domains are **created manually by the user** — name + description are required; the description is the signpost agents read during retrieval (what it covers / typical keywords / what it doesn't cover), and can be AI-drafted then human-confirmed. A memory belongs to exactly one domain.
+- **Global memories**: `global.jsonl` — cross-domain knowledge plus hand-picked promotions from domains (copy + provenance, original kept)
+- **Sessions**: demoted to a **source** role — trajectories → AI drafts → human picks a domain or global on acceptance; session cards serve as the "organize" entry point and a provenance view of "which memories this session contributed"
+
+Lifecycle: draft candidates (staged in `candidates/`) → human review (editable; AI suggests a domain based on existing domains) → accept into a domain or global → archive / restore / delete while in use. "Don't remember what's useless" is a manual human act — the AI only nominates, never decides.
+
+## Features
+
+- **Domain card wall**: domain cards (name + description + entry count) + a global-library card + "＋ New domain"; the session section below is the organize entry; the search box filters both domain names and session titles
+- **Create/edit domains**: name + description required; "✨ AI draft description" expands a name into a standardized description
+- **Organize memories**: the AI reviews session trajectories (including tool calls/errors) and drafts memory cards into the review area; the prompt includes the domain list so the AI can suggest an owning slug
+- **Human review flow**: drafts are editable → on ✓ accept, **pick a target domain or global** (AI suggestion preselected) / ✗ discard
+- **Promote to global**: one-click copy of a domain entry into the global library with `promoted_from` provenance; `scope=all` searches deduplicate automatically
+- **`memory_search` tool**: agent-facing read-only memory retrieval — BM25 ranking + CJK bigram recall, results include a **domain map** (slug/name/description), `scope=domain&domain=<slug>` for focused search
+- **🔍 Discover projects**: one-click GitHub search per domain from the domain detail page — the AI distills the domain name+description into 3–5 queries, hits the GitHub repo search (stars-sorted, deduplicated), results are clickable cards; on-demand only, `githubToken`/`GITHUB_TOKEN` raises rate limits
+
+## Architecture
+
+```
+index.js          host half: apply(ctx) → memory_search tool + /memory/api/* routes
+client.js         frontend half: ModuleLoader bundle, zero-build hand-written React
+  ├── conversation.composer.dock  "🧠 记忆库" button above the input box
+  └── sidebar.footer.action       sidebar entry
+lib/
+  ├── session-log.js  DSH session-log decoding (multi-frame zstd, tool/call+result extraction)
+  ├── store.js        jsonl storage: domains/global/candidates + domain registry + migration + search
+  ├── llm.js          OpenAI-compatible gateway call (dsh-our-free-model built-in openai-gateway)
+  └── review.js       trajectory → AI-drafted memory cards (domain list injected for ownership hints)
+cordis.patch.yml   bundle patch: inserts the plugin into the profile roster + generic default config
+```
+
+Data directory `~/.dsh/memory-domains/`:
+
+```
+domains.json              domain registry [{slug,name,desc,created_at}]
+domains/<slug>.jsonl      domain memories
+global.jsonl              global memories
+candidates/<sid>.jsonl    pending drafts
+sessions/<sid>.jsonl      legacy session memories (migration source only; auto-migrated at startup, no longer written)
+session-meta.json         session title/message-count cache (background warm-up, speeds up listing)
+settings.json             per-machine config overrides (not committed, see below)
+```
+
+**Directory migration**: the legacy data directory `~/.dsh/memory-book/` is renamed wholesale to `~/.dsh/memory-domains/` (including settings.json) on first startup — runs once.
+
+**Data migration**: on first startup, legacy `sessions/*.jsonl` entries are migrated automatically — entries with a domain tag join the same-named domain (placeholder description to fill in), untagged entries go global; idempotent, runs once.
+
+## Install
+
+**Option 1: dshmarket marketplace / dsh plugin (recommended)**
+
+The plugin is published on npm and listed in the community directory. In the app's **Settings → Plugins → Discover**, search `dsh-memory-domains` for one-click install; or via CLI:
+
+```cmd
+dsh plugin --profile desktop add dsh-memory-domains
+```
+
+You can also install straight from GitHub:
+
+```cmd
+dsh plugin --profile desktop add github:lmx494/dsh-memory-domains
+```
+
+**Option 2: link local development**
+
+Add the dependency to the DSH profile's `package.json` and list it in `dsh.profile.bundles`:
+
+```json
+"dependencies": { "dsh-memory-domains": "link:<repo path>" },
+"dsh": { "profile": { "bundles": ["dsh-memory-domains"] } }
+```
+
+and create a junction/symlink in `node_modules/` pointing at this directory. After restarting DSH, the "🧠 记忆库" button appears above the input box.
+
+## Configuration
+
+`cordis.patch.yml` carries only generic defaults. Memory organizing goes through an **OpenAI-compatible gateway** — by default the `dsh-our-free-model` built-in channel-pack openai-gateway (`127.0.0.1:8326`, whose model pool is that plugin's models); any OpenAI-compatible endpoint works. **Per-machine overrides go to `~/.dsh/memory-domains/settings.json`** (highest priority, not committed):
+
+```json
+{
+  "baseUrl": "http://127.0.0.1:8326/v1",
+  "apiKeyFile": "C:/Users/<you>/.dsh/openai-gateway/api-key",
+  "reviewModel": "<model supported by your gateway>",
+  "reviewTimeoutMs": 180000
+}
+```
+
+All keys are optional and fall back to code defaults; `apiKey` can replace `apiKeyFile` with an inline key (do not commit it anywhere). `githubToken` (or the `GITHUB_TOKEN` env var) raises the rate limit for "Discover projects" GitHub search — anonymous works too, just more throttled.
+
+## API
+
+Same-origin `/memory/api/*` (the host mounts the prefix under the `/api/` namespace; non-GET/HEAD requests are checked for same-origin Origin + loopback Host to block cross-site browser writes):
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/sessions` | Session list (`pending`>0 means titles are still warming up in background) |
+| GET/POST | `/api/domains*` | Domain list / create / update / delete |
+| POST | `/api/domains/draft` | AI-draft a domain description `{name}` → `{desc}` |
+| POST | `/api/discover` | Domain profile → GitHub project discovery `{domain: slug}` → `{queries, repos, errors}` |
+| GET | `/api/memories?scope=&domain=&session=` | `scope=domain&domain=<slug>` / `global` / `all`; `session=` filters by source session |
+| GET/POST | `/api/candidates*` | Draft list / accept(with target) / reject / update |
+| POST | `/api/review` | Async organize `{session}` → `{job}` |
+| GET | `/api/review/status?job=` | Job status polling |
+| POST | `/api/promote` `/api/archive` `/api/delete` `/api/create` | Entry operations |
+
+## Design boundaries
+
+- **Humans manage memories; the AI only drafts**: every write path (organize/accept/promote/archive/delete/create-domain) is triggered by a UI button or explicit user action; `memory_search` is read-only
+- **Domains are the knowledge unit**: one memory, one domain; cross-domain general knowledge goes global, avoiding multi-copy drift
+- **Domain description is the signpost**: required, written for the judgment "does this task belong to this domain"; retrieval relies on the domain map + keywords, no vector search
+- **File-backed and auditable**: plain-text jsonl — diffable, hand-editable, version-controllable; no vector DB, no embedding service
+- **Fail-open**: any frontend failure never affects the main DSH flow
+
+## Relationship to workflow-engine
+
+`workflow-engine`'s `mistakes.jsonl` + `learn.js` is the same idea applied to one domain (judge critique → AI draft → human accept). This plugin generalizes it into a universal agent memory layer: the trajectory source changes from "engine run archives" to "any DSH session", the organization upgrades from "session/global two-level" to a "domain/global" knowledge base, and retrieval changes from "pack tools" to `memory_search`. The two jsonl formats are isomorphic and can be migrated between each other.
+
+---
+
+# 中文文档
+
 人审策展的 agent 记忆库 —— DeepSeek Harness (DSH) 本地插件，**领域中心**的知识库形态。
 
 核心纪律：**AI 绝不自主写入记忆**。整理、升级、归档全部由人点按钮触发；AI 只负责起草，人审后才入库。
