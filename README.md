@@ -2,6 +2,10 @@
 
 [中文文档](#中文文档)
 
+> 本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。
+
+**Install this and your agent stops forgetting what it already learned** — a human-curated memory library where every entry is a domain card you can search, revise, and retire. Nothing enters the store without your approval.
+
 A human-curated agent memory library — a local plugin for DeepSeek Harness (DSH), organized as a **domain-centric** knowledge base.
 
 Core discipline: **the AI never writes memories on its own**. Organizing, promoting, and archiving are all triggered by explicit user actions; the AI only drafts, and nothing enters the store until a human approves it.
@@ -72,7 +76,7 @@ settings.json             per-machine config overrides (not committed, see below
 
 **Option 1: dshmarket marketplace / dsh plugin (recommended)**
 
-The plugin is published on npm and listed in the community directory. In the app's **Settings → Plugins → Discover**, search `dsh-memory-domains` for one-click install; or via CLI:
+The plugin is published on npm. In the app's **Settings → Plugins → Discover**, search `dsh-memory-domains` for one-click install; or via CLI:
 
 ```cmd
 dsh plugin --profile desktop add dsh-memory-domains
@@ -141,6 +145,10 @@ Same-origin `/memory/api/*` (the host mounts the prefix under the `/api/` namesp
 ---
 
 # 中文文档
+
+> 本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。
+
+**装上它，agent 就不会再重复犯已经学过的错**——人审策展的记忆库，每条都是一张可检索、可修改、可归档的领域卡；没有人点头，任何东西都进不了库。
 
 人审策展的 agent 记忆库 —— DeepSeek Harness (DSH) 本地插件，**领域中心**的知识库形态。
 
@@ -212,7 +220,7 @@ settings.json             本机覆盖配置（不进 git，见下）
 
 **方式一：dshmarket 市场 / dsh plugin（推荐）**
 
-插件已发布 npm 并收录进社区目录。在 App 的 **Settings → Plugins → Discover** 搜 `dsh-memory-domains` 一键安装；或命令行：
+插件已发布 npm。在 App 的 **Settings → Plugins → Discover** 搜 `dsh-memory-domains` 一键安装；或命令行：
 
 ```cmd
 dsh plugin --profile desktop add dsh-memory-domains
