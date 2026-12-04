@@ -99,6 +99,15 @@ Add the dependency to the DSH profile's `package.json` and list it in `dsh.profi
 
 and create a junction/symlink in `node_modules/` pointing at this directory. After restarting DSH, the "🧠 记忆库" button appears above the input box.
 
+## Two-minute start
+
+1. Install it (command above) and restart DSH. The "🧠 记忆库" button appears above the input box.
+2. Open it and create one **domain** — its description is a signpost, so write it as "does this task belong here?" (e.g. "STM32 firmware bring-up and motor control"). Domains are the retrieval unit.
+3. Finish a session that taught you something. Click **organize** on that session: the AI drafts memory cards from the trajectory, and **nothing is stored until you approve each card**.
+4. When a future session needs it, `memory_search` serves the cards back — the agent gets the lesson without re-reading the whole transcript.
+
+That is the whole loop: one session → draft → you approve → the next session benefits. The AI never writes to the store on its own.
+
 ## Configuration
 
 `cordis.patch.yml` carries only generic defaults. Memory organizing goes through an **OpenAI-compatible gateway** — by default the `dsh-our-free-model` built-in channel-pack openai-gateway (`127.0.0.1:8326`, whose model pool is that plugin's models); any OpenAI-compatible endpoint works. **Per-machine overrides go to `~/.dsh/memory-domains/settings.json`** (highest priority, not committed):
@@ -242,6 +251,15 @@ DSH profile 的 `package.json` 加依赖并列入 `dsh.profile.bundles`：
 ```
 
 并在 `node_modules/` 建 junction/symlink 指向本目录。重启 DSH 后输入框上方出现「🧠 记忆库」。
+
+## 两分钟上手
+
+1. 装上（上面的命令），重启 DSH。输入框上方出现「🧠 记忆库」。
+2. 打开它，建一个**领域**——领域描述是路标，按「这个任务归不归这里」来写（比如「STM32 固件上电与电机控制」）。领域是检索的单位。
+3. 跑完一个学到了东西的会话，在该会话上点**整理**：AI 从轨迹起草记忆卡，**你不逐条点头就一条都不入库**。
+4. 以后遇到相关会话，`memory_search` 把这些卡喂回给 agent——它拿到教训，不必重读整段对话。
+
+循环就这么多：一个会话 → 起草 → 你点头 → 下一个会话受益。AI 绝不自主写入。
 
 ## 配置
 
