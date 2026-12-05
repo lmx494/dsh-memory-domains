@@ -2,6 +2,8 @@
 
 [中文文档](#中文文档)
 
+> This project authorizes [DSH Plugin](https://dsh-plugin.org/) to list this repository and display its plugin information.
+
 > 本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。
 
 **Install this and your agent stops forgetting what it already learned** — a human-curated memory library where every entry is a domain card you can search, revise, and retire. Nothing enters the store without your approval.
@@ -154,6 +156,8 @@ All keys are optional and fall back to code defaults; `apiKey` can replace `apiK
 ---
 
 # 中文文档
+
+> This project authorizes [DSH Plugin](https://dsh-plugin.org/) to list this repository and display its plugin information.
 
 > 本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。
 
