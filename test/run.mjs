@@ -10,6 +10,7 @@ import * as store from '../lib/store.js'
 import { parseDrafts, buildTrajectory, buildReviewPrompt } from '../lib/review.js'
 import { parseSession } from '../lib/session-log.js'
 import { distillQueries, discover } from '../lib/github.js'
+import { createRequestGate, structuralRejection, admissionFacts } from '../lib/trust.js'
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'dshmb-test-'))
 let pass = 0, fail = 0
@@ -21,6 +22,17 @@ function t(name, fn) {
   })
 }
 const fresh = () => fs.rmSync(DIR, { recursive: true, force: true })
+
+/** 造一个假宿主：只提供 inject/get，够 createRequestGate 用。 */
+function fakeCtx(connection) {
+  return {
+    inject(names, cb) {
+      const scope = cb({ get: () => connection })
+      return { dispose: () => { scope?.() } }
+    },
+    get: () => connection,
+  }
+}
 
 /* ---------------- 领域注册表 ---------------- */
 t('addDomain: name/desc 必填', () => {
@@ -394,6 +406,50 @@ t('searchMemories: 空 query 按 created_at 倒序', () => {
   store.addMemory(DIR, { scope: 'domain', domain: d.slug, title: '新', content: 'c', created_at: '2026-01-01T00:00:00Z' })
   const r = store.searchMemories(DIR, { scope: 'domain', domain: d.slug })
   assert.equal(r[0].title, '新')
+})
+
+/* ---------------- 准入闸门（lib/trust.js） ---------------- */
+const mreq = (headers, method = 'GET') => ({ method, headers, url: '/memory/api/domains', socket: {} })
+
+t('structuralRejection: loopback 放行，非 loopback 拒', () => {
+  assert.equal(structuralRejection(mreq({ host: '127.0.0.1:52802' })), undefined)
+  assert.equal(structuralRejection(mreq({ host: 'localhost:52802' })), undefined)
+  assert.equal(structuralRejection(mreq({ host: 'evil.example.com' })), 403)
+})
+t('structuralRejection: cross-site 与跨域 Origin 拒，同源放行', () => {
+  assert.equal(structuralRejection(mreq({ host: '127.0.0.1:52802', 'sec-fetch-site': 'cross-site' })), 403)
+  assert.equal(structuralRejection(mreq({ host: '127.0.0.1:52802', origin: 'http://evil.example.com' })), 403)
+  assert.equal(structuralRejection(mreq({ host: '127.0.0.1:52802', origin: 'http://127.0.0.1:52802' })), undefined)
+})
+t('structuralRejection: Origin null 拒，Chrome 151+ loopback 无端口放行', () => {
+  assert.equal(structuralRejection(mreq({ host: '127.0.0.1:52802', origin: 'null' })), 403)
+  assert.equal(structuralRejection(mreq({ host: '127.0.0.1:52802', origin: 'http://127.0.0.1' })), undefined)
+})
+t('admissionFacts: url 按 Host 拼绝对地址', () => {
+  const facts = admissionFacts(mreq({ host: '127.0.0.1:52802' }))
+  assert.equal(facts.method, 'GET')
+  assert.equal(facts.url, 'http://127.0.0.1:52802/memory/api/domains')
+})
+t('createRequestGate: 用宿主 admit 的判定', () => {
+  const g1 = createRequestGate(fakeCtx({ admit: () => ({ rejection: 401 }) }))
+  assert.equal(g1.check(mreq({ host: '127.0.0.1:52802' })).status, 401)
+  const g2 = createRequestGate(fakeCtx({ admit: () => ({ rejection: 403 }) }))
+  assert.equal(g2.check(mreq({ host: '127.0.0.1:52802' })).status, 403)
+  const g3 = createRequestGate(fakeCtx({ admit: () => ({ peer: { id: 'p' } }) }))
+  assert.equal(g3.check(mreq({ host: '127.0.0.1:52802' })), undefined)
+})
+t('createRequestGate: 老宿主 requestRejection 裸状态码 + 抛错 503', () => {
+  const g1 = createRequestGate(fakeCtx({ requestRejection: () => 401 }))
+  assert.equal(g1.check(mreq({ host: '127.0.0.1:52802' })).status, 401)
+  const g2 = createRequestGate(fakeCtx({ requestRejection: () => undefined }))
+  assert.equal(g2.check(mreq({ host: '127.0.0.1:52802' })), undefined)
+  const g3 = createRequestGate(fakeCtx({ admit: () => { throw new Error('boom') } }))
+  assert.equal(g3.check(mreq({ host: '127.0.0.1:52802' })).status, 503)
+})
+t('createRequestGate: 无 connection 服务时退回复刻围栏', () => {
+  const g = createRequestGate(fakeCtx(undefined))
+  assert.equal(g.check(mreq({ host: 'evil.example.com' })).status, 403)
+  assert.equal(g.check(mreq({ host: '127.0.0.1:52802' })), undefined)
 })
 
 await chain

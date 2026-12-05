@@ -125,7 +125,7 @@ All keys are optional and fall back to code defaults; `apiKey` can replace `apiK
 
 ## API
 
-Same-origin `/memory/api/*` (the host mounts the prefix under the `/api/` namespace; non-GET/HEAD requests are checked for same-origin Origin + loopback Host to block cross-site browser writes):
+`/memory/api/*` (the host mounts the prefix under the `/api/` namespace). Access goes through the host's own admission check (`connection.admit`, falling back to `requestRejection` on older hosts): an unauthenticated browser request gets 401, a cross-origin one 403 — same as the host's own `/api` routes. On hosts without a connection service, a self-contained fence (loopback Host + same-origin Origin) takes over:
 
 | Method | Path | Description |
 |---|---|---|
@@ -278,7 +278,7 @@ DSH profile 的 `package.json` 加依赖并列入 `dsh.profile.bundles`：
 
 ## API
 
-同源 `/memory/api/*`（宿主把前缀路由挂在 `/api/` 命名空间下；非 GET/HEAD 校验 Origin 同源 + Host loopback，防浏览器跨站写入）：
+`/memory/api/*`（宿主把前缀路由挂在 `/api/` 命名空间下）。访问走宿主自己的准入检查（`connection.admit`，老宿主退回 `requestRejection`）：未登录的浏览器请求 401，跨域 403——与宿主 `/api` 路由同一把尺子。宿主没有 connection 服务时，由自带的围栏（Host loopback + Origin 同源）顶替：
 
 | 方法 | 路径 | 说明 |
 |---|---|---|

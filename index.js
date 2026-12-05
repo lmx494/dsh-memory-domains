@@ -19,6 +19,7 @@ import * as store from './lib/store.js'
 import { reviewSession } from './lib/review.js'
 import { chat as llmChat } from './lib/llm.js'
 import { discover } from './lib/github.js'
+import { createRequestGate } from './lib/trust.js'
 
 export const name = 'memory-book'
 // 版本号单一事实源：直接读 package.json，发版只改一处（cordis 展示用）
@@ -389,8 +390,11 @@ const scopeOf = b => (b.scope === 'global' ? 'global' : 'domain')
 /* ---- 本机 API 防浏览器跨站调用（记忆投毒/删除是核心威胁）----
  * 浏览器跨域请求必带 Origin 且伪造不了；非浏览器本机客户端不带 Origin（本机已可信）。
  * Host 必须是 loopback——防 DNS rebinding 把 attacker.com 解析到 127.0.0.1。
- * 【取舍】这套防护只挡"浏览器作为攻击跳板"的场景；本机任意进程本来就能读写
- * memoryDir 下的文件，API 层不再做更强的认证——加了也防不住同机恶意进程，纯属成本。 */
+ * 【取舍】这套围栏只挡"浏览器作为攻击跳板"的场景；它**不含登录校验**——同机
+ * 任意进程本来就能读写 memoryDir 下的文件，API 层不再做更强的认证（加了也防不住
+ * 同机恶意进程，纯属成本）。但"浏览器里打开的网页"这一类是真能跨站读写的，
+ * 所以真正的门是宿主的 connection 服务：它带浏览器登录 cookie，插件因此不比
+ * 宿主宽松。见 lib/trust.js。 */
 const HOST_RE = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i
 function hostAllowed(req) { return HOST_RE.test(String(req.headers?.host || '')) }
 function originOk(req) {
@@ -399,16 +403,29 @@ function originOk(req) {
   try { return new URL(o).host.toLowerCase() === String(req.headers.host || '').toLowerCase() } catch { return false }
 }
 
+/** 当前请求闸门（apply 时建立；宿主没有 connection 服务时为 undefined）。 */
+let GATE = null
+
 async function handleApi(req, res, pathname, search) {
   const key = `${req.method} ${pathname}`
   const handler = api[key]
   const url = new URL(search || '/', 'http://x')
   const t0 = Date.now()
   try {
-    if (!hostAllowed(req)) { log(`API ${key} 403 bad host=${req.headers?.host}`); return json(res, 403, { ok: false, error: 'forbidden: untrusted host' }) }
-    if (req.method !== 'GET' && req.method !== 'HEAD' && !originOk(req)) {
-      log(`API ${key} 403 bad origin=${req.headers?.origin}`)
-      return json(res, 403, { ok: false, error: 'forbidden: cross-origin' })
+    if (GATE) {
+      // 宿主准入优先：连同宿主的浏览器登录 cookie 一起判。
+      const denied = GATE.check(req)
+      if (denied) {
+        log(`API ${key} ${denied.status} denied by host gate`)
+        return json(res, denied.status, { ok: false, error: denied.error })
+      }
+    } else {
+      // 没有宿主 connection 服务：退回复刻围栏。
+      if (!hostAllowed(req)) { log(`API ${key} 403 bad host=${req.headers?.host}`); return json(res, 403, { ok: false, error: 'forbidden: untrusted host' }) }
+      if (req.method !== 'GET' && req.method !== 'HEAD' && !originOk(req)) {
+        log(`API ${key} 403 bad origin=${req.headers?.origin}`)
+        return json(res, 403, { ok: false, error: 'forbidden: cross-origin' })
+      }
     }
     if (!handler) { log(`API 404 ${key}`); return json(res, 404, { ok: false, error: 'not found' }) }
     const out = await handler(req, url)
@@ -589,12 +606,24 @@ export function apply(ctx, config) {
     },
   }
   try {
+    // 准入闸门：优先用宿主的 connection 服务（同一把尺子 + 浏览器登录 cookie）。
+    GATE = createRequestGate(ctx, (d) => {
+      log(`请求被拒 status=${d.status} source=${d.source}`)
+    })
     const disposeRoute = ctx.webServer.register(routeObj, 'dsh-memory-book: 记忆库 API')
     log('webServer /memory registered')
     try { log('prefixes: ' + JSON.stringify([...ctx.webServer.prefixes.keys()])) } catch { /* ok */ }
-    if (typeof ctx.on === 'function') ctx.on('dispose', () => { try { disposeRoute?.() } catch { /* ok */ } })
+    if (typeof ctx.on === 'function') {
+      ctx.on('dispose', () => {
+        try { disposeRoute?.() } catch { /* ok */ }
+        try { GATE?.dispose?.() } catch { /* ok */ }
+        GATE = null
+      })
+    }
   } catch (e) {
     log('webServer 注册失败 ' + String(e?.stack || e).slice(0, 300))
     ctx.logger?.warn?.('memory-book: webServer 注册失败 ' + String(e).slice(0, 200))
+    try { GATE?.dispose?.() } catch { /* ok */ }
+    GATE = null
   }
 }
