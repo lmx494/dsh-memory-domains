@@ -232,7 +232,7 @@ window.__ModuleLoader__.load({
       if (view.name === 'domain') {
         var d = domainBySlug(view.slug);
         ttl.textContent = '📚 ' + (d ? d.name : view.slug);
-        ttl.title = d ? d.desc : view.slug;
+        ttl.title = d ? (d.desc || d.name) : view.slug;
       } else if (view.name === 'global') {
         ttl.textContent = '🌐 全局记忆库';
       } else {
@@ -334,11 +334,11 @@ window.__ModuleLoader__.load({
       dShown.forEach(function (d) {
         html += '<div class="dshmb-dcard" data-domain="' + esc(d.slug) + '">' +
           '<div class="dshmb-dname">📚 ' + esc(d.name) + '</div>' +
-          '<div class="dshmb-ddesc">' + esc(d.desc || '') + '</div>' +
+          (d.desc ? '<div class="dshmb-ddesc">' + esc(d.desc) + '</div>' : '') +
           '<div class="dshmb-dfoot">' + (d.count || 0) + ' 条记忆</div></div>';
       });
       if (!domains.length) {
-        html += '<div class="dshmb-tip" style="grid-column:1/-1;padding:6px 4px">还没有领域——点「＋ 新建领域」建第一个（名称+描述必填，描述是 AI 检索的路标）。</div>';
+        html += '<div class="dshmb-tip" style="grid-column:1/-1;padding:6px 4px">还没有领域——点「＋ 新建领域」建第一个（只需名称；描述选填，是检索/发现的路标）。</div>';
       } else if (!dShown.length) {
         html += '<div class="dshmb-tip" style="grid-column:1/-1;padding:6px 4px">没有匹配的领域。</div>';
       }
@@ -699,7 +699,7 @@ window.__ModuleLoader__.load({
       div.className = 'dshmb-form';
       div.innerHTML =
         '<input class="dshmb-f-name" placeholder="领域名称（必填，如 机器人控制 / STM32 / 写作）" value="' + esc(existing ? existing.name : '') + '">' +
-        '<textarea class="dshmb-f-desc" placeholder="领域描述（必填）——AI 检索时靠它判断任务是否属于此领域：覆盖什么/典型关键词/不覆盖什么"></textarea>' +
+        '<textarea class="dshmb-f-desc" placeholder="领域描述（选填）——检索/发现项目时的路标：覆盖什么/典型关键词/不覆盖什么；留空则用 /search 显式指定领域"></textarea>' +
         '<div style="display:flex;gap:8px;align-items:center">' +
         '<button class="dshmb-act dshmb-f-ai" type="button">✨ AI 起草描述</button>' +
         '<button class="dshmb-act primary dshmb-f-ok" type="button">' + (existing ? '保存' : '创建领域') + '</button>' +
@@ -722,7 +722,7 @@ window.__ModuleLoader__.load({
       div.querySelector('.dshmb-f-ok').onclick = function () {
         var name = div.querySelector('.dshmb-f-name').value.trim();
         var desc = div.querySelector('.dshmb-f-desc').value.trim();
-        if (!name || !desc) { toast('名称和描述都要填'); return; }
+        if (!name) { toast('名称必填'); return; }
         var p = existing
           ? post(API + '/domains/update', { slug: existing.slug, name: name, desc: desc })
           : post(API + '/domains', { name: name, desc: desc });

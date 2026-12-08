@@ -11,6 +11,7 @@ import { parseDrafts, buildTrajectory, buildReviewPrompt } from '../lib/review.j
 import { parseSession } from '../lib/session-log.js'
 import { distillQueries, discover } from '../lib/github.js'
 import { createRequestGate, structuralRejection, admissionFacts } from '../lib/trust.js'
+import { toLosslessJson } from '../lib/json-util.js'
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'dshmb-test-'))
 let pass = 0, fail = 0
@@ -35,10 +36,19 @@ function fakeCtx(connection) {
 }
 
 /* ---------------- 领域注册表 ---------------- */
-t('addDomain: name/desc 必填', () => {
+t('addDomain: name 必填、desc 选填', () => {
   fresh()
   assert.throws(() => store.addDomain(DIR, { name: '', desc: 'x' }), /名称/)
-  assert.throws(() => store.addDomain(DIR, { name: 'x', desc: '' }), /描述/)
+  const d = store.addDomain(DIR, { name: 'nodesc' })          // 描述留空不再抛错
+  assert.equal(d.desc, '')
+  assert.equal(store.getDomain(DIR, d.slug).desc, '')
+})
+t('updateDomain: 显式空串可清空描述', () => {
+  fresh()
+  const d = store.addDomain(DIR, { name: 'd1', desc: 'x' })
+  assert.equal(store.updateDomain(DIR, d.slug, { desc: '' }).desc, '')   // 清空
+  assert.equal(store.updateDomain(DIR, d.slug, {}).desc, '')            // 不传则不动
+  assert.equal(store.updateDomain(DIR, d.slug, { desc: 'y' }).desc, 'y')
 })
 t('addDomain: slug 生成与去重', () => {
   fresh()
@@ -450,6 +460,26 @@ t('createRequestGate: 无 connection 服务时退回复刻围栏', () => {
   const g = createRequestGate(fakeCtx(undefined))
   assert.equal(g.check(mreq({ host: 'evil.example.com' })).status, 403)
   assert.equal(g.check(mreq({ host: '127.0.0.1:52802' })), undefined)
+})
+
+/* ---------------- 无损 JSON（修复 value is not lossless JSON） ---------------- */
+t('toLosslessJson: 去掉 undefined、NaN/Infinity 转 null、循环引用转 null', () => {
+  const v = { a: 1, b: undefined, c: NaN, d: Infinity, e: 'x', f: null, g: [1, undefined, { h: undefined }], i: new Date(0) }
+  const clean = toLosslessJson(v)
+  assert.equal('b' in clean, false)
+  assert.equal(clean.c, null)
+  assert.equal(clean.d, null)
+  assert.deepEqual(clean.g, [1, null, {}])
+  assert.equal(clean.i, '1970-01-01T00:00:00.000Z')
+  assert.deepEqual(JSON.parse(JSON.stringify(clean)), clean)   // 无损往返
+  const cyc = { n: 1 }; cyc.self = cyc
+  assert.equal(toLosslessJson(cyc).self, null)
+})
+t('toLosslessJson: memory_search 命中缺字段也能无损往返', () => {
+  const slim = [{ id: 'm-1', type: 'fact', scope: 'global', title: 't', content: 'c', domain: undefined, priority: undefined, evidence: undefined, source: undefined, created_at: undefined }]
+  const clean = toLosslessJson({ hits: slim, domains: [{ slug: 's', name: 'n', desc: '' }], note: '' })
+  assert.equal('domain' in clean.hits[0], false)
+  assert.deepEqual(JSON.parse(JSON.stringify(clean)), clean)
 })
 
 await chain

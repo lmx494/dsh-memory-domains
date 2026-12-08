@@ -20,6 +20,7 @@ import { reviewSession } from './lib/review.js'
 import { chat as llmChat } from './lib/llm.js'
 import { discover } from './lib/github.js'
 import { createRequestGate } from './lib/trust.js'
+import { toLosslessJson } from './lib/json-util.js'
 
 export const name = 'memory-book'
 // 版本号单一事实源：直接读 package.json，发版只改一处（cordis 展示用）
@@ -500,12 +501,19 @@ const TOOL = {
     // content，10 条命中能塞进 10 万 token——agent 只需要判断"值不值得看"，
     // 所以剥掉 history、content 截 1500 字（仍远超扫读所需），要全文让用户去面板看。
     const slim = hits.map(e => ({
-      id: e.id, type: e.type, scope: e.scope, domain: e.domain, priority: e.priority,
-      title: e.title, content: String(e.content || '').slice(0, 1500),
+      // schema 必填项一律给字符串（老条目可能缺字段，undefined 会让宿主日志写入失败）
+      id: String(e.id || ''), type: String(e.type || ''), scope: String(e.scope || ''),
+      domain: e.domain, priority: e.priority,
+      title: String(e.title || ''), content: String(e.content || '').slice(0, 1500),
       evidence: e.evidence, source: e.source, created_at: e.created_at,
     }))
-    const domains = store.listDomains(CURRENT.memoryDir).map(d => ({ slug: d.slug, name: d.name, desc: d.desc }))
-    return { hits: slim, domains, note: slim.length ? '' : `记忆库无命中：query="${args.query}"。未命中≠没有相关经验——可建议用户整理记忆或手动记录` }
+    const domains = store.listDomains(CURRENT.memoryDir).map(d => ({ slug: String(d.slug || ''), name: String(d.name || ''), desc: String(d.desc || '') }))
+    // 宿主把工具返回值写进会话事件日志，日志拒绝不能无损 JSON 往返的内容（undefined 字段等），
+    // 报错形如 `value is not lossless JSON`——统一清洗后再返回
+    return toLosslessJson({
+      hits: slim, domains,
+      note: slim.length ? '' : `记忆库无命中：query="${args.query}"。未命中≠没有相关经验——可建议用户整理记忆或手动记录`,
+    })
   },
   presentCall: (args) => ({ card: 'generic', title: 'memory_search', rawInput: { query: String(args.query ?? '').slice(0, 120) } }),
 }
@@ -514,7 +522,7 @@ function renderHits(value) {
   const hits = Array.isArray(value?.hits) ? value.hits : []
   const domains = Array.isArray(value?.domains) ? value.domains : []
   const head = domains.length
-    ? `领域地图：${domains.map(d => `${d.name}(${d.slug})—${String(d.desc || '').slice(0, 60)}`).join('；')}\n\n`
+    ? `领域地图：${domains.map(d => `${d.name}(${d.slug})${d.desc ? '—' + String(d.desc).slice(0, 60) : ''}`).join('；')}\n\n`
     : ''
   if (!hits.length) return head + `（${value?.note || '记忆库无命中'}）`
   return head + hits.map(e =>
@@ -540,7 +548,7 @@ function renderMemoryPrompt() {
     if (domains.length) {
       lines.push('领域地图（slug|名称：描述）：')
       for (const d of domains.slice(0, PROMPT_MAX_DOMAINS)) {
-        lines.push(`- ${d.slug}|${d.name}：${String(d.desc || '').slice(0, PROMPT_DESC_CHARS)}`)
+        lines.push(`- ${d.slug}|${d.name}${d.desc ? '：' + String(d.desc).slice(0, PROMPT_DESC_CHARS) : ''}`)
       }
       if (domains.length > PROMPT_MAX_DOMAINS) lines.push(`- …另有 ${domains.length - PROMPT_MAX_DOMAINS} 个领域`)
     }
@@ -550,6 +558,43 @@ function renderMemoryPrompt() {
     lines.push('</dsh_memory_book>')
     return lines.join('\n')
   } catch { return '' }
+}
+
+/** /search 输入解析："领域 任务"；第一段是领域 slug（或 all/global），其余全是任务。 */
+export function parseSearchInput(rawInput) {
+  const trimmed = String(rawInput || '').trim()
+  if (!trimmed) return { error: '用法：/search <领域slug|all|global> <任务>，例：/search stm32 帮我排查串口乱码' }
+  const sp = trimmed.search(/\s/)
+  if (sp === -1) {
+    return { error: `只写了一个词 "${trimmed}"，缺少任务或领域。正确写法：/search ${trimmed} <任务>（若 "${trimmed}" 其实是任务，写成 /search all ${trimmed}）` }
+  }
+  const domain = trimmed.slice(0, sp).trim()
+  const task = trimmed.slice(sp).trim()
+  if (!task) return { error: `只写了领域 "${domain}"，缺少任务。正确写法：/search ${domain} <任务>` }
+  return { domain, task }
+}
+
+// 注册表为空但 domains/ 下还有数据文件 → 多半是 domains.json 损坏被 readJson 挪成了 .corrupt-*。
+// 这时报"还没有任何领域"会让人以为知识全丢了，所以把线索一起给出来
+function orphanDomainsHint() {
+  try {
+    const n = fs.readdirSync(path.join(CURRENT.memoryDir, 'domains')).filter(f => f.endsWith('.jsonl')).length
+    return n ? `。注意：domains/ 下还有 ${n} 个领域数据文件但注册表是空的——domains.json 可能已损坏（找 domains.json.corrupt-*），请先在面板里重建领域` : ''
+  } catch { return '' }
+}
+
+// 同 dsh-ai-review 的兜底：宿主缺 dsh-llm 时用原生 uuid 拼一个最小合法 user 消息
+let _createUserMessage = null
+async function loadCreateUserMessage() {
+  if (_createUserMessage) return _createUserMessage
+  try {
+    const mod = await import('@deepseek-ai/dsh-llm')
+    _createUserMessage = mod.createUserMessage
+  } catch {
+    const { randomUUID } = await import('node:crypto')
+    _createUserMessage = (input) => ({ ...input, role: 'user', id: randomUUID() })
+  }
+  return _createUserMessage
 }
 
 /* ============================== apply ============================== */
@@ -577,6 +622,89 @@ export function apply(ctx, config) {
       throw e
     }
   }, 'memory-book: tool')
+
+  // slash 命令 /search <领域> <任务>（fail-open：宿主组合里没有 commands 服务就只保留工具）
+  // 作用：把"先查记忆库再干活"从 AI 的自由心证变成用户显式触发，解决领域地图被忽略的问题
+  try {
+    ctx.inject(['commands'], (scoped) => {
+      scoped.effect(() => {
+        const cmd = {
+          name: 'search',
+          description: '先查记忆库再干活：/search <领域slug|all|global> <任务>',
+          input: { hint: '<领域slug|all|global> <任务>' },
+          handler: async ({ agent, rawInput }) => {
+            const trimmed = String(rawInput || '').trim()
+            // 注册表读不到就明确报错（不把非法 slug 推给 AI）；all/global 不依赖注册表
+            let domains = null
+            try { domains = store.listDomains(CURRENT.memoryDir) }
+            catch (e) { log('/search 读注册表失败 ' + String(e?.message || e).slice(0, 200)) }
+            // 领域名可能含空格（slugify 会把空格转 '-'，但 name 原样保留）——先做最长前缀匹配，
+            // 命中即用剩余部分当任务；单词领域仍走 parseSearchInput 的首词拆分
+            let parsed = null
+            if (domains && trimmed) {
+              const words = trimmed.split(/\s+/)
+              for (let n = Math.min(words.length - 1, 8); n >= 2; n--) {
+                const cand = words.slice(0, n).join(' ')
+                const hit = domains.find(d => d.name === cand || d.slug === cand)
+                if (hit) { parsed = { domain: hit.slug, task: words.slice(n).join(' ') }; break }
+              }
+            }
+            if (!parsed) parsed = parseSearchInput(rawInput)
+            if (parsed.error) return { kind: 'error', text: parsed.error }
+            const key = parsed.domain.toLowerCase()   // all/global 大小写不敏感
+            let scopeLine, scopeDesc = parsed.domain
+            if (key === 'all') {
+              scopeLine = 'scope 填 "all"（全库：所有领域 + 全局）'
+            } else if (key === 'global') {
+              scopeLine = 'scope 填 "global"（仅全局记忆）'
+            } else if (!domains) {
+              return { kind: 'error', text: '读取领域注册表失败，无法校验领域。请先修复 domains.json 后重试，或改用 /search all <任务> 走全库检索' }
+            } else {
+              const hit = domains.find(d => d.slug === parsed.domain) || domains.find(d => d.name === parsed.domain)
+              if (!hit) {
+                const avail = domains.map(d => `${d.slug}(${d.name})`).join('、') || '（注册表为空）'
+                return { kind: 'error', text: `记忆库里没有领域 "${parsed.domain}"。可用领域：${avail}${orphanDomainsHint()}；另可写 all（全库）或 global（全局）` }
+              }
+              scopeLine = `scope 填 "domain"、domain 填 "${hit.slug}"（领域：${hit.name}）`
+              scopeDesc = hit.name
+            }
+            if (!agent || typeof agent.steer !== 'function') {
+              return { kind: 'error', text: '当前上下文没有可用的 agent，无法下发检索指令' }
+            }
+            const createUserMessage = await loadCreateUserMessage()
+            try {
+              agent.steer(createUserMessage({
+                content: [{ type: 'text', text: [
+                  `（插件指令）用户要求先检索记忆库再执行任务。任务：${parsed.task}`,
+                  `第一步必须调用 memory_search 工具：query 从任务中提取核心关键词（可多词，按 AND 匹配），${scopeLine}。`,
+                  '检索结果只作为已知经验参考（可一句话说明参考了哪条），随后立即执行任务本身：任务是操作就直接动手做，是提问才回答；不要只输出注意事项、操作清单或边界说明而不执行。',
+                  '未命中时如实说"记忆库未命中"，然后照常执行任务。',
+                  '执行完成后不要在结尾建议用户点「整理记忆」或其他沉淀动作。',
+                  '不要跳过检索直接执行。',
+                ].join('\n') }],
+                // 宿主 v4 会话格式只认 producer-owned source：user 或 plugin+form/summary（同 dsh-ai-review 的 steer 用法）
+                source: { kind: 'user' },
+              }))
+            } catch (e) {
+              return { kind: 'error', text: '下发检索指令失败：' + String(e?.message || e).slice(0, 200) }
+            }
+            return { kind: 'success', text: `已下发检索指令（${scopeDesc}）：${parsed.task.slice(0, 80)}` }
+          },
+        }
+        // fail-open：宿主已有同名命令或注册失败时只留工具，不拖垮插件
+        let dispose
+        try { dispose = scoped.commands.register(cmd) }
+        catch (e) {
+          log('/search 注册失败 ' + String(e?.message || e).slice(0, 200))
+          return () => {}
+        }
+        log('/search command registered')
+        return () => dispose?.()
+      }, 'memory-book: /search command')
+    })
+  } catch (e) {
+    log('/search 命令注册失败 ' + String(e?.message || e).slice(0, 200))
+  }
 
   // systemPrompt 注入领域地图（fail-open：宿主没有该服务就跳过）
   if (ctx.systemPrompt && typeof ctx.systemPrompt.section === 'function') {

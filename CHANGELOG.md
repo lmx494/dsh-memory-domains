@@ -1,5 +1,23 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **`/search <领域slug|all|global> <任务>` slash 命令**：`ctx.inject(['commands'])` 注册（宿主无 commands 服务时 fail-open 只留工具），handler 用 `agent.steer` 下发"先调 `memory_search` 再执行任务"的指令——把"要不要查记忆库"从模型自由心证变成用户显式触发，解决领域地图被忽略的问题
+- 领域不存在时直接报错并列出可用领域；领域名含空格走最长前缀匹配；`ALL`/`GLOBAL` 大小写不敏感；`agent` 缺失时给明确错误而不是 TypeError；注册表为空但 `domains/` 下仍有数据文件时提示 `domains.json` 可能已损坏（不再误报"还没有任何领域"）
+- steer 指令任务中立化：命中后必须**执行**任务本身（操作直接动手、提问才回答），不再把流程框成"检索→汇报"（修复"让 AI 去上传它只输出避坑清单"）；移除结尾"建议点「整理记忆」"的强制话术
+
+### Fixed
+
+- **`Error: tool "memory_search" returned invalid output: value is not lossless JSON`**：宿主把工具返回值写进会话事件日志，日志拒绝不能无损 JSON 往返的内容；命中条目来自 jsonl 历史数据，字段缺失很常见（实测 24 条里 10 条缺 `priority`、6 条缺 `domain`、1 条缺 `evidence`），`undefined` 字段让整轮工具调用失败。新增 `lib/json-util.js` 的 `toLosslessJson()`（去掉 undefined 字段、NaN/Infinity→null、Date→ISO、循环引用→null），`memory_search` 返回前统一清洗；schema 必填项（id/type/scope/title/content）一律给字符串
+- 离线测试 42 → 44 项
+
+### Changed
+
+- **领域描述改为选填**：`addDomain` 不再因空描述抛错，`updateDomain` 显式传空串即清空（原来空串被静默忽略，UI 看着清了刷新又回来）；前端只校验名称
+- 领域地图在描述为空时不再输出悬空分隔符（systemPrompt 注入 / `memory_search` 返回 / 整理 prompt 三处）；「发现项目」蒸馏检索词时描述为空降级为按领域名理解
+
 ## [0.3.0] - 2026-12-05
 
 ### Security
