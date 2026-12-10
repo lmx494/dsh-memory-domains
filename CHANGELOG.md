@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **全局记忆注入从"条数"改为"标题清单"**：原来 systemPrompt 里只有 `全局记忆 7 条`，模型没有任何可对齐的线索。扫全部 90 个会话日志实测：26 次 `memory_search` 调用中 **`scope=global` 为 0 次**——只给数字等于不存在。现在注入最多 10 条标题（每条截 30 字，约 250 token），正文仍走 `memory_search scope="global"` 按需取。条数超限时按 `priority=high` 优先、`updated_at` 倒序取，避免 jsonl 追加序把最新条目截掉；空标题条目跳过
+- **`/search` 增加检索纪律**：指令里限定"最多 2 次，命中即用，不要用措辞相近的 query 重复检索同一考点"。实测一个任务出现过 18 次检索，其中至少 4 组是同一考点的重复 query，累计约 2–3 万 token
+
 ## [0.3.1] - 2026-12-08
 
 ### Added

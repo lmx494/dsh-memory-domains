@@ -192,11 +192,12 @@ All keys are optional and fall back to code defaults; `apiKey` can replace `apiK
 
 - **领域卡片墙**：领域卡（名称+描述+条目数）+ 全局库卡 + 「＋ 新建领域」；下方会话区是整理入口；搜索框同时过滤领域名和会话标题
 - **新建/编辑领域**：名称必填、描述选填（编辑时留空即清空）；「✨ AI 起草描述」按名称自动生成规范描述
-- **`/search <领域slug|all|global> <任务>`**：slash 命令，强制当前 agent 先调 `memory_search`（按领域精搜或全库）再执行任务；领域不存在会报错并列出可用领域。领域名含空格也能识别（大写 `ALL`/`GLOBAL` 同样有效）
+- **`/search <领域slug|all|global> <任务>`**：slash 命令，强制当前 agent 先调 `memory_search`（按领域精搜或全库）再执行任务；领域不存在会报错并列出可用领域。领域名含空格也能识别（大写 `ALL`/`GLOBAL` 同样有效）。指令内含检索纪律：最多 2 次、命中即用，避免对同一考点反复检索
 - **整理记忆**：AI 回顾会话轨迹（含工具调用/报错），起草记忆卡到待审区；prompt 里附领域清单，AI 会建议归属 slug
 - **人审流**：草稿可编辑 → ✓入库时**选择目标领域或全局**（默认选中 AI 建议）/ ✗丢弃
 - **升级全局**：领域条目一键复制进全局库，带 `promoted_from` 溯源；`scope=all` 检索自动去重
 - **`memory_search` 工具**：agent 检索记忆（只读），BM25 排序 + CJK bigram 召回，结果附**领域地图**（slug/名称/描述），可用 `scope=domain&domain=<slug>` 精搜
+- **注入的是线索不是正文**：systemPrompt 每轮注入领域地图（名称+截断描述）与全局记忆**标题清单**（最多 10 条），正文一律靠 `memory_search` 按需拉——只给"全局 N 条"时实测 AI 从不主动查全局
 - **🔍 发现项目**：领域详情页一键按领域画像搜 GitHub——AI 把领域名称+描述蒸馏成 3~5 个检索词，走 GitHub repo 搜索（stars 排序、去重），结果卡片可点；按需触发不打扰，配 `githubToken`/`GITHUB_TOKEN` 可提额
 
 ## 架构

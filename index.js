@@ -531,16 +531,25 @@ function renderHits(value) {
 }
 
 /* ---- systemPrompt 注入：领域地图让 agent 知道"有哪些领域可搜" ---- */
-// 【取舍】注入的是"地图"不是"内容"：只给 slug/名称/截断描述（总预算 <1.5KB），
+// 【取舍】注入的是"地图"不是"内容"：只给 slug/名称/截断描述 + 全局标题（总预算约 2KB），
 // 记忆正文一律走 memory_search 按需拉——system prompt 是每轮都付费的上下文，
 // 把几百条记忆全注入既贵又稀释注意力；领域数封顶 15 防领域爆炸挤爆 prompt。
 const PROMPT_MAX_DOMAINS = 15
 const PROMPT_DESC_CHARS = 60
+// 全局条目只注入标题：实测只给"N 条"时 AI 自主检索 scope=global 为 0 次——
+// 没有可对齐的线索它就不会想到查；标题既给线索又不背正文（约 30 字/条）。
+const PROMPT_MAX_GLOBAL = 10
+const PROMPT_GLOBAL_CHARS = 30
 function renderMemoryPrompt() {
   try {
     const domains = store.listDomains(CURRENT.memoryDir)
-    const globalN = store.listMemories(CURRENT.memoryDir, 'global').filter(e => e.status !== 'archived').length
-    if (!domains.length && !globalN) return ''
+    // 【取舍】只展示前 10 条，按"high 优先、更新时间倒序"排：jsonl 是追加序（最旧在前），
+    // 直接 slice 会在全局超过 10 条后丢掉最新条目——表现为"刚记的全局记忆 AI 却不知道"。
+    const globalEntries = store.listMemories(CURRENT.memoryDir, 'global')
+      .filter(e => e.status !== 'archived' && String(e.title || '').trim())
+      .sort((a, b) => (Number(b.priority === 'high') - Number(a.priority === 'high'))
+        || String(b.updated_at || '').localeCompare(String(a.updated_at || '')))
+    if (!domains.length && !globalEntries.length) return ''
     const lines = [
       '<dsh_memory_book>',
       '用户策展的长期记忆库（memory_search 工具只读检索；AI 不会自动写入）。',
@@ -552,7 +561,14 @@ function renderMemoryPrompt() {
       }
       if (domains.length > PROMPT_MAX_DOMAINS) lines.push(`- …另有 ${domains.length - PROMPT_MAX_DOMAINS} 个领域`)
     }
-    lines.push(`全局记忆 ${globalN} 条（跨领域通用）。`)
+    if (globalEntries.length) {
+      lines.push(`全局记忆 ${globalEntries.length} 条（跨领域；此处只列标题，正文用 memory_search scope="global" 取）：`)
+      for (const e of globalEntries.slice(0, PROMPT_MAX_GLOBAL)) {
+        const t = String(e.title || '')
+        lines.push(`- [${e.type || 'fact'}] ${t.length > PROMPT_GLOBAL_CHARS ? t.slice(0, PROMPT_GLOBAL_CHARS) + '…' : t}`)
+      }
+      if (globalEntries.length > PROMPT_MAX_GLOBAL) lines.push(`- …另有 ${globalEntries.length - PROMPT_MAX_GLOBAL} 条`)
+    }
     lines.push('用法：memory_search query="关键词"；scope=domain&domain=<slug> 精搜单领域，scope=all 全库。多词按 AND 匹配、BM25 排序（标题权重最高），中文可不加空格分词。')
     lines.push('未命中≠没有相关经验——可建议用户点「整理记忆」沉淀，或手动添加。')
     lines.push('</dsh_memory_book>')
@@ -677,6 +693,7 @@ export function apply(ctx, config) {
                 content: [{ type: 'text', text: [
                   `（插件指令）用户要求先检索记忆库再执行任务。任务：${parsed.task}`,
                   `第一步必须调用 memory_search 工具：query 从任务中提取核心关键词（可多词，按 AND 匹配），${scopeLine}。`,
+                  '检索纪律：最多 2 次；命中即用，不要用措辞相近的 query 重复检索同一考点。',
                   '检索结果只作为已知经验参考（可一句话说明参考了哪条），随后立即执行任务本身：任务是操作就直接动手做，是提问才回答；不要只输出注意事项、操作清单或边界说明而不执行。',
                   '未命中时如实说"记忆库未命中"，然后照常执行任务。',
                   '执行完成后不要在结尾建议用户点「整理记忆」或其他沉淀动作。',
