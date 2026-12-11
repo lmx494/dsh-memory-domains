@@ -1,6 +1,25 @@
 # Changelog
 
-## [Unreleased]
+## [0.3.3] - 2026-12-11
+
+记忆读取与草稿审批接口的准入改成只有一条路：宿主会话鉴权。鉴权不可用时一律拒绝，不再退回复刻围栏。
+
+### Security
+
+- `lib/trust.js` 删掉自建围栏（Host loopback + Origin 同源）兜底，`index.js` 不再保留 `hostAllowed`/`originOk`。判定只剩宿主 `connection` 一条路：
+  - `connection.admit` 返回 `{ peer }` → 放行（`peer.principal` 就是身份）
+  - 宿主没有 `connection` 服务 → 403（无法确认身份或权限）
+  - 闸门没建立起来 → 503
+  - 宿主判定抛错、或没给出结论 → 503（fail-closed，不放行）
+  - 老宿主（DSH < 0.2.3）只有 `requestRejection`、给不出身份 → 503（确认不了是谁在读、谁在审批）
+- 原因：旧围栏只看 Host/Origin、不看登录，等于默认本机任意进程都能读走整个记忆库，并能代替人审批草稿入库
+- 读取与审批走同一个闸门，不存在"只挡读取、不挡审批"的路径
+
+### Test
+
+- 离线测试 42 项全绿（`npm test`）
+
+## [0.3.2] - 2026-12-11
 
 ### Changed
 

@@ -127,7 +127,7 @@ All keys are optional and fall back to code defaults; `apiKey` can replace `apiK
 
 ## API
 
-`/memory/api/*` (the host mounts the prefix under the `/api/` namespace). Access goes through the host's own admission check (`connection.admit`, falling back to `requestRejection` on older hosts): an unauthenticated browser request gets 401, a cross-origin one 403 — same as the host's own `/api` routes. On hosts without a connection service, a self-contained fence (loopback Host + same-origin Origin) takes over:
+`/memory/api/*` (the host mounts the prefix under the `/api/` namespace). Access goes through the host's own admission check (`connection.admit`): an unauthenticated browser request gets 401, a cross-origin one 403 — same as the host's own `/api` routes. These routes both read the memory library and approve drafts into it, so the check is fail-closed and there is no weaker fallback fence: a host with no `connection` service gets 403, a host check that throws or returns no verdict gets 503, and an older host that only exposes `requestRejection` (pass/fail, no identity) gets 503 as well. Requires DSH ≥ 0.2.3. Endpoints:
 
 | Method | Path | Description |
 |---|---|---|
@@ -284,7 +284,7 @@ DSH profile 的 `package.json` 加依赖并列入 `dsh.profile.bundles`：
 
 ## API
 
-`/memory/api/*`（宿主把前缀路由挂在 `/api/` 命名空间下）。访问走宿主自己的准入检查（`connection.admit`，老宿主退回 `requestRejection`）：未登录的浏览器请求 401，跨域 403——与宿主 `/api` 路由同一把尺子。宿主没有 connection 服务时，由自带的围栏（Host loopback + Origin 同源）顶替：
+`/memory/api/*`（宿主把前缀路由挂在 `/api/` 命名空间下）。访问走宿主自己的准入检查（`connection.admit`）：未登录的浏览器请求 401，跨域 403——与宿主 `/api` 路由同一把尺子。这些接口既能读记忆库又能审批草稿入库，所以鉴权不可用时一律拒绝，没有更弱的兜底围栏：宿主没有 `connection` 服务 403，宿主判定出错或没给出结论 503，老宿主只有 `requestRejection`、给不出身份 503（需要 DSH ≥ 0.2.3）。接口清单：
 
 | 方法 | 路径 | 说明 |
 |---|---|---|

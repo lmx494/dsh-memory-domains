@@ -19,7 +19,7 @@ import * as store from './lib/store.js'
 import { reviewSession } from './lib/review.js'
 import { chat as llmChat } from './lib/llm.js'
 import { discover } from './lib/github.js'
-import { createRequestGate } from './lib/trust.js'
+import { createRequestGate, NO_AUTH_MESSAGE } from './lib/trust.js'
 import { toLosslessJson } from './lib/json-util.js'
 
 export const name = 'memory-book'
@@ -388,23 +388,12 @@ function jsonErr(code, error) { return { ok: false, error, _code: code } }
 // scope 参数归一：只认 'global'，其余一律按 'domain' 处理（与前端 data-scope 约定一致）
 const scopeOf = b => (b.scope === 'global' ? 'global' : 'domain')
 
-/* ---- 本机 API 防浏览器跨站调用（记忆投毒/删除是核心威胁）----
- * 浏览器跨域请求必带 Origin 且伪造不了；非浏览器本机客户端不带 Origin（本机已可信）。
- * Host 必须是 loopback——防 DNS rebinding 把 attacker.com 解析到 127.0.0.1。
- * 【取舍】这套围栏只挡"浏览器作为攻击跳板"的场景；它**不含登录校验**——同机
- * 任意进程本来就能读写 memoryDir 下的文件，API 层不再做更强的认证（加了也防不住
- * 同机恶意进程，纯属成本）。但"浏览器里打开的网页"这一类是真能跨站读写的，
- * 所以真正的门是宿主的 connection 服务：它带浏览器登录 cookie，插件因此不比
- * 宿主宽松。见 lib/trust.js。 */
-const HOST_RE = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i
-function hostAllowed(req) { return HOST_RE.test(String(req.headers?.host || '')) }
-function originOk(req) {
-  const o = req.headers?.origin
-  if (!o) return true
-  try { return new URL(o).host.toLowerCase() === String(req.headers.host || '').toLowerCase() } catch { return false }
-}
+/* ---- 本机 API 准入（记忆投毒/删除是核心威胁）----
+ * 判定只有一条路：宿主 connection 服务（带浏览器登录 cookie）。
+ * 没有它 = 无法确认身份或权限 → 一律拒绝，不退回到只判 Host/Origin 的弱围栏
+ * （那种做法等于默认本机任意进程都能读写整个记忆库）。见 lib/trust.js。 */
 
-/** 当前请求闸门（apply 时建立；宿主没有 connection 服务时为 undefined）。 */
+/** 当前请求闸门（apply 时建立；未建立时为 undefined → 一律拒绝）。 */
 let GATE = null
 
 async function handleApi(req, res, pathname, search) {
@@ -413,20 +402,16 @@ async function handleApi(req, res, pathname, search) {
   const url = new URL(search || '/', 'http://x')
   const t0 = Date.now()
   try {
-    if (GATE) {
-      // 宿主准入优先：连同宿主的浏览器登录 cookie 一起判。
-      const denied = GATE.check(req)
-      if (denied) {
-        log(`API ${key} ${denied.status} denied by host gate`)
-        return json(res, denied.status, { ok: false, error: denied.error })
-      }
-    } else {
-      // 没有宿主 connection 服务：退回复刻围栏。
-      if (!hostAllowed(req)) { log(`API ${key} 403 bad host=${req.headers?.host}`); return json(res, 403, { ok: false, error: 'forbidden: untrusted host' }) }
-      if (req.method !== 'GET' && req.method !== 'HEAD' && !originOk(req)) {
-        log(`API ${key} 403 bad origin=${req.headers?.origin}`)
-        return json(res, 403, { ok: false, error: 'forbidden: cross-origin' })
-      }
+    // 没有闸门 = 这台宿主给不出会话鉴权 → 拒绝（fail-closed）。
+    if (!GATE) {
+      log(`API ${key} 503 no host gate`)
+      return json(res, 503, { ok: false, error: NO_AUTH_MESSAGE })
+    }
+    // 宿主准入优先：连同宿主的浏览器登录 cookie 一起判。
+    const denied = GATE.check(req)
+    if (denied) {
+      log(`API ${key} ${denied.status} denied by host gate`)
+      return json(res, denied.status, { ok: false, error: denied.error })
     }
     if (!handler) { log(`API 404 ${key}`); return json(res, 404, { ok: false, error: 'not found' }) }
     const out = await handler(req, url)

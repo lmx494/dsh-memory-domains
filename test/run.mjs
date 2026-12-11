@@ -10,7 +10,7 @@ import * as store from '../lib/store.js'
 import { parseDrafts, buildTrajectory, buildReviewPrompt } from '../lib/review.js'
 import { parseSession } from '../lib/session-log.js'
 import { distillQueries, discover } from '../lib/github.js'
-import { createRequestGate, structuralRejection, admissionFacts } from '../lib/trust.js'
+import { createRequestGate, admissionFacts } from '../lib/trust.js'
 import { toLosslessJson } from '../lib/json-util.js'
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'dshmb-test-'))
@@ -421,20 +421,6 @@ t('searchMemories: 空 query 按 created_at 倒序', () => {
 /* ---------------- 准入闸门（lib/trust.js） ---------------- */
 const mreq = (headers, method = 'GET') => ({ method, headers, url: '/memory/api/domains', socket: {} })
 
-t('structuralRejection: loopback 放行，非 loopback 拒', () => {
-  assert.equal(structuralRejection(mreq({ host: '127.0.0.1:52802' })), undefined)
-  assert.equal(structuralRejection(mreq({ host: 'localhost:52802' })), undefined)
-  assert.equal(structuralRejection(mreq({ host: 'evil.example.com' })), 403)
-})
-t('structuralRejection: cross-site 与跨域 Origin 拒，同源放行', () => {
-  assert.equal(structuralRejection(mreq({ host: '127.0.0.1:52802', 'sec-fetch-site': 'cross-site' })), 403)
-  assert.equal(structuralRejection(mreq({ host: '127.0.0.1:52802', origin: 'http://evil.example.com' })), 403)
-  assert.equal(structuralRejection(mreq({ host: '127.0.0.1:52802', origin: 'http://127.0.0.1:52802' })), undefined)
-})
-t('structuralRejection: Origin null 拒，Chrome 151+ loopback 无端口放行', () => {
-  assert.equal(structuralRejection(mreq({ host: '127.0.0.1:52802', origin: 'null' })), 403)
-  assert.equal(structuralRejection(mreq({ host: '127.0.0.1:52802', origin: 'http://127.0.0.1' })), undefined)
-})
 t('admissionFacts: url 按 Host 拼绝对地址', () => {
   const facts = admissionFacts(mreq({ host: '127.0.0.1:52802' }))
   assert.equal(facts.method, 'GET')
@@ -445,21 +431,26 @@ t('createRequestGate: 用宿主 admit 的判定', () => {
   assert.equal(g1.check(mreq({ host: '127.0.0.1:52802' })).status, 401)
   const g2 = createRequestGate(fakeCtx({ admit: () => ({ rejection: 403 }) }))
   assert.equal(g2.check(mreq({ host: '127.0.0.1:52802' })).status, 403)
-  const g3 = createRequestGate(fakeCtx({ admit: () => ({ peer: { id: 'p' } }) }))
+  const g3 = createRequestGate(fakeCtx({ admit: () => ({ peer: { id: 'p', principal: { kind: 'owner' } } }) }))
   assert.equal(g3.check(mreq({ host: '127.0.0.1:52802' })), undefined)
 })
-t('createRequestGate: 老宿主 requestRejection 裸状态码 + 抛错 503', () => {
+t('createRequestGate: 老宿主裸状态码；放行但给不出身份 → 503；抛错 → 503', () => {
   const g1 = createRequestGate(fakeCtx({ requestRejection: () => 401 }))
   assert.equal(g1.check(mreq({ host: '127.0.0.1:52802' })).status, 401)
   const g2 = createRequestGate(fakeCtx({ requestRejection: () => undefined }))
-  assert.equal(g2.check(mreq({ host: '127.0.0.1:52802' })), undefined)
+  assert.equal(g2.check(mreq({ host: '127.0.0.1:52802' })).status, 503)
   const g3 = createRequestGate(fakeCtx({ admit: () => { throw new Error('boom') } }))
   assert.equal(g3.check(mreq({ host: '127.0.0.1:52802' })).status, 503)
 })
-t('createRequestGate: 无 connection 服务时退回复刻围栏', () => {
+t('createRequestGate: 宿主没给出结论 → 503 不放行（fail-closed）', () => {
+  const g = createRequestGate(fakeCtx({ admit: () => ({}) }))
+  assert.equal(g.check(mreq({ host: '127.0.0.1:52802' })).status, 503)
+})
+t('createRequestGate: 无 connection 服务 → 403（无法确认身份或权限，不退回复刻围栏）', () => {
   const g = createRequestGate(fakeCtx(undefined))
   assert.equal(g.check(mreq({ host: 'evil.example.com' })).status, 403)
-  assert.equal(g.check(mreq({ host: '127.0.0.1:52802' })), undefined)
+  // 这一条是本次修复的核心：loopback + 无 Origin 也不再放行。
+  assert.equal(g.check(mreq({ host: '127.0.0.1:52802' })).status, 403)
 })
 
 /* ---------------- 无损 JSON（修复 value is not lossless JSON） ---------------- */

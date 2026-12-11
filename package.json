@@ -1,6 +1,6 @@
 {
   "name": "dsh-memory-domains",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "type": "module",
   "engines": {
     "node": ">=22.15"
