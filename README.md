@@ -153,6 +153,8 @@ All keys are optional and fall back to code defaults; `apiKey` can replace `apiK
 
 `workflow-engine`'s `mistakes.jsonl` + `learn.js` is the same idea applied to one domain (judge critique → AI draft → human accept). This plugin generalizes it into a universal agent memory layer: the trajectory source changes from "engine run archives" to "any DSH session", the organization upgrades from "session/global two-level" to a "domain/global" knowledge base, and retrieval changes from "pack tools" to `memory_search`. The two jsonl formats are isomorphic and can be migrated between each other.
 
+In the plugin ecosystem this repository is the **retriever part**. When `workflow-engine` (the lubricant layer) is installed, it exposes `workflowBus` and this plugin registers a `retriever` slot adapter (`search()`) beside its standalone `memory_search` tool. Then `/sr`, `/srh`, `/wsr` and `/wsrh` call memory retrieval deterministically before execution — without the lubricant installed, `memory_search` and the memory commands work exactly the same. Other independently-usable parts you can combine: [dsh-ai-review](https://github.com/lmx494/dsh-ai-review) (reviewer), [whitebox-workflow](https://github.com/lmx494/white_box-work) (planner), [dsh-ai-history](https://github.com/lmx494/ai-history) (history).
+
 ---
 
 # 中文文档
@@ -309,3 +311,5 @@ DSH profile 的 `package.json` 加依赖并列入 `dsh.profile.bundles`：
 ## 与 workflow-engine 的关系
 
 `workflow-engine` 的 `mistakes.jsonl` + `learn.js` 是同一思想的领域实例（裁判 critique → AI 起草 → 人审入库）。本插件把它泛化成通用 agent 记忆层：轨迹源从"engine run 存档"换成"任意 DSH 会话"，组织从"会话/全局两级"升级为"领域/全局"知识库，检索从"pack 工具"换成"memory_search"。两者的 jsonl 格式同构，可互相迁移。
+
+在插件生态里，本仓库承担的是 **retriever 零件**。装上 `workflow-engine`（润滑层）后，宿主会提供 `workflowBus` 槽位总线，本插件在保留独立 `memory_search` 工具的同时额外注册 `retriever` 槽位适配器（`search()`）；此后 `/sr`、`/srh`、`/wsr`、`/wsrh` 会在执行前确定性地调用记忆检索。没装润滑层时，`memory_search` 与记忆库命令照常独立工作。可与之自由组合的独立零件还有：[dsh-ai-review](https://github.com/lmx494/dsh-ai-review)（审查）、[whitebox-workflow](https://github.com/lmx494/white_box-work)（白盒规划）、[dsh-ai-history](https://github.com/lmx494/ai-history)（历史实录）。

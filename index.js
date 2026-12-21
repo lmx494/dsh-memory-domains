@@ -624,6 +624,56 @@ export function apply(ctx, config) {
     }
   }, 'memory-book: tool')
 
+  // 可选：向 workflow-engine 润滑层注册 retriever 槽位（未安装 workflow-engine 时 fail-open）
+  try {
+    ctx.inject(['workflowBus'], (scoped) => {
+      if (!scoped || typeof scoped.effect !== 'function' || !scoped.workflowBus || typeof scoped.workflowBus.register !== 'function') return;
+      scoped.effect(() => {
+        try {
+          scoped.workflowBus.register(
+            {
+              id: 'memory-domains',
+              slot: 'retriever',
+              version,
+              standaloneCapable: true,
+              capabilities: ['memory_search'],
+            },
+            {
+              search: async (query = {}) => {
+                const scope = ['domain', 'global', 'all'].includes(query.scope) ? query.scope : 'all';
+                const hits = store.searchMemories(CURRENT.memoryDir, {
+                  query: String(query.query || ''),
+                  scope,
+                  domain: String(query.domain || ''),
+                  session: '',
+                  type: '',
+                  limit: Math.min(50, Math.max(1, Number(query.limit) || 10)),
+                });
+                return hits.map(e => ({
+                  id: String(e.id || ''),
+                  sourceKind: e.scope === 'global' ? 'memory_global' : 'memory_domain',
+                  ...(e.domain ? { domain: String(e.domain) } : {}),
+                  title: String(e.title || ''),
+                  content: String(e.content || ''),
+                  source: String(e.source || e.evidence || ''),
+                  ...(e.evidence ? { evidence: String(e.evidence) } : {}),
+                  priority: e.priority === 'high' ? 'high' : 'normal',
+                }));
+              },
+            },
+          );
+          log('workflow retriever slot registered');
+          return () => { try { scoped.workflowBus.unregister?.('memory-domains'); } catch { /* ok */ } };
+        } catch (e) {
+          log('workflow retriever slot 注册失败（已跳过）: ' + String(e?.message || e).slice(0, 200));
+          return () => {};
+        }
+      }, 'memory-book: workflow retriever slot');
+    });
+  } catch (e) {
+    log('workflowBus 注入失败（已跳过）: ' + String(e?.message || e).slice(0, 200));
+  }
+
   // slash 命令 /search <领域> <任务>（fail-open：宿主组合里没有 commands 服务就只保留工具）
   // 作用：把"先查记忆库再干活"从 AI 的自由心证变成用户显式触发，解决领域地图被忽略的问题
   try {
