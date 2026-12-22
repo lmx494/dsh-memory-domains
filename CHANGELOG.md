@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **整理记忆不再有内置默认模型，模型由用户在 DSH 模型选择器里选的那个决定**。旧默认 `reviewModel: 'gpt-4o-mini'` 在 DSH 网关目录里根本不存在，新用户第一次整理必然失败；`settings.json` 里写的 `qodercn/q37fmodel` 也只是 qoder 的公共路由，不是本机账号（实测 502 `pricingUrl` 报错）。现在候选链按顺序取：会话日志 `model/selection` 事件里的选择器模型 → 该会话实际用的模型（`request/context`）→ `settings.json` 的 `reviewModel` → `reviewFallbackModels`。`lib/session-log.js` 的 `parseSession` 新增 `sessionModel`/`contextModel` 两个字段
+- **候选模型逐个试，成功即止**（`lib/llm.js` 新增 `chatAny`）：渠道故障面很广（401 key 失效 / 402 余额不足 / 403 账号受限 / 429 限流 / 5xx 上游挂），但都是**某个渠道**的问题，换一个渠道照样能用。`reviewTimeoutMs` 改为**总预算**，按剩余候选数动态分配（单模型挂死不能吃掉全部预算，但也不能切得太碎——实测一次完整整理要 20~70s）
+- **报错翻成人话**（`lib/llm.js` 新增 `describeFail`）：原来直接把上游 JSON 甩到 toast（`HTTP 502: {"error":{"message":"coder: ...pricingUrl..."}}`），现在按状态码给出中文说明；全失败时列出每个候选各自的原因
+- 「AI 起草领域描述」同样走候选链；没有配置任何模型时明确报「没有可用模型」，不再用一个必然失败的默认值
+
+### Fixed
+
+- 领域起草描述接口此前会把模型返回的描述截到 500 字符（与 100~200 字的要求不符），现按 2000 字符上限截断
+
 ## [0.3.3] - 2026-12-11
 
 记忆读取与草稿审批接口的准入改成只有一条路：宿主会话鉴权。鉴权不可用时一律拒绝，不再退回复刻围栏。

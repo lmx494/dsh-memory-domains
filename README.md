@@ -119,11 +119,21 @@ That is the whole loop: one session → draft → you approve → the next sessi
   "baseUrl": "http://127.0.0.1:8326/v1",
   "apiKeyFile": "C:/Users/<you>/.dsh/openai-gateway/api-key",
   "reviewModel": "<model supported by your gateway>",
+  "reviewFallbackModels": ["<fallback model id>", "..."],
   "reviewTimeoutMs": 180000
 }
 ```
 
 All keys are optional and fall back to code defaults; `apiKey` can replace `apiKeyFile` with an inline key (do not commit it anywhere). `githubToken` (or the `GITHUB_TOKEN` env var) raises the rate limit for "Discover projects" GitHub search — anonymous works too, just more throttled.
+
+**Which model runs the organizing**: the plugin ships **no default model** (the old `gpt-4o-mini` default does not exist in the DSH gateway catalog and always failed once). The candidate chain is, in order:
+
+1. the model you picked in DSH's model selector — read from the session log's `model/selection` event (`provider/model`);
+2. the model that session actually used (`request/context` event) when no explicit pick was recorded;
+3. `reviewModel` from `settings.json`;
+4. `reviewFallbackModels` from `settings.json`.
+
+Candidates are tried in order until one succeeds, because channels fail in many ways (401 key expired / 402 out of credit / 403 account restricted / 429 rate-limited / 5xx upstream down) and a different channel usually still works. `reviewTimeoutMs` is the **total** budget, split across candidates.
 
 ## API
 

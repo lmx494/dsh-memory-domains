@@ -12,6 +12,7 @@ import { parseSession } from '../lib/session-log.js'
 import { distillQueries, discover } from '../lib/github.js'
 import { createRequestGate, admissionFacts } from '../lib/trust.js'
 import { toLosslessJson } from '../lib/json-util.js'
+import { chatAny, describeFail, Fail } from '../lib/llm.js'
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'dshmb-test-'))
 let pass = 0, fail = 0
@@ -402,6 +403,62 @@ t('parseSession: 标题/消息/tool 配对', () => {
   assert.equal(s.msgs[1].role, 'tool')
   assert.ok(s.msgs[1].text.includes('[bash]'))
   assert.ok(s.msgs[1].text.includes('a.txt'))
+})
+t('parseSession: 读出模型选择器选的模型（provider/model）', () => {
+  const lines = [
+    JSON.stringify({ type: 'request/context', seq: 1, data: { provider: 'p1', model: 'm1' } }),
+    JSON.stringify({ type: 'model/selection', seq: 2, data: { provider: 'op', model: 'deepseek-v4.1-flash-1214' } }),
+    JSON.stringify({ type: 'request/context', seq: 3, data: { provider: 'op', model: 'deepseek-v4.1-flash-1214' } }),
+  ].join('\n')
+  const s = parseSession(lines)
+  assert.equal(s.sessionModel, 'op/deepseek-v4.1-flash-1214')  // 选择器记录优先
+  assert.equal(s.contextModel, 'op/deepseek-v4.1-flash-1214')   // 实际请求用的模型
+})
+t('parseSession: 没有选择记录时退回实际请求的模型', () => {
+  const lines = [
+    JSON.stringify({ type: 'request/context', seq: 1, data: { provider: 'p1', model: 'm1' } }),
+  ].join('\n')
+  const s = parseSession(lines)
+  assert.equal(s.sessionModel, '')
+  assert.equal(s.contextModel, 'p1/m1')
+})
+t('llm: chatAny 第一个模型失败自动换下一个', async () => {
+  const calls = []
+  const fakeFetch = async (url, init) => {
+    const body = JSON.parse(init.body)
+    calls.push(body.model)
+    if (body.model === 'bad') return { ok: false, status: 502, text: async () => '{"error":{"message":"boom"}}' }
+    return { ok: true, json: async () => ({ choices: [{ message: { content: 'ok-content' } }] }) }
+  }
+  const origin = globalThis.fetch
+  globalThis.fetch = fakeFetch
+  try {
+    const r = await chatAny({ baseUrl: 'http://x/v1', apiKey: 'k' }, ['bad', 'good', 'unused'], [{ role: 'user', content: 'q' }], 60000)
+    assert.equal(r.text, 'ok-content')
+    assert.equal(r.model, 'good')
+    assert.deepEqual(calls, ['bad', 'good'])     // 成功后不再试第三个
+  } finally { globalThis.fetch = origin }
+})
+t('llm: chatAny 全部失败时报出每个候选的失败原因', async () => {
+  const origin = globalThis.fetch
+  globalThis.fetch = async () => ({ ok: false, status: 401, text: async () => 'nope' })
+  try {
+    await assert.rejects(
+      () => chatAny({ baseUrl: 'http://x/v1', apiKey: 'k' }, ['a', 'b'], [{ role: 'user', content: 'q' }], 60000),
+      /所有候选模型都失败/
+    )
+  } finally { globalThis.fetch = origin }
+})
+t('llm: chatAny 没有候选时直接报"没有可用模型"', async () => {
+  await assert.rejects(
+    () => chatAny({ baseUrl: 'http://x/v1' }, [], [{ role: 'user', content: 'q' }], 60000),
+    /没有可用模型/
+  )
+})
+t('llm: describeFail 把状态码翻成人话', () => {
+  assert.match(describeFail(new Fail('http', 'HTTP 502: xx', 502)), /上游网关错误/)
+  assert.match(describeFail(new Fail('http', 'HTTP 401: xx', 401)), /鉴权失败/)
+  assert.match(describeFail(new Fail('timeout', 'timeout')), /超时/)
 })
 t('store: 路径穿越 key 被拒', () => {
   fresh()

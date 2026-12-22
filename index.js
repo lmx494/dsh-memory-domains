@@ -17,7 +17,7 @@ import { createRequire } from 'node:module'
 import { sessionsRoot, listSessions, listSessionFiles, readSession, parseSession, decodeZstdFrames, metaCache } from './lib/session-log.js'
 import * as store from './lib/store.js'
 import { reviewSession } from './lib/review.js'
-import { chat as llmChat } from './lib/llm.js'
+import { chatAny as llmChatAny, describeFail } from './lib/llm.js'
 import { discover } from './lib/github.js'
 import { createRequestGate, NO_AUTH_MESSAGE } from './lib/trust.js'
 import { toLosslessJson } from './lib/json-util.js'
@@ -37,7 +37,11 @@ const DEFAULTS = {
   baseUrl: `http://127.0.0.1:${GATEWAY_PORT}/v1`,   // dsh-our-free-model 内置 openai-gateway
   apiKeyFile: path.join(os.homedir(), '.dsh', 'openai-gateway', 'api-key'),
   apiKey: '',
-  reviewModel: 'gpt-4o-mini',
+  // 【取舍】不内置任何默认模型：旧默认 'gpt-4o-mini' 在 DSH 网关目录里根本不存在，
+  // 必然失败一次。默认走"用户模型选择器选的模型"（从会话日志的 model/selection 事件读），
+  // 没有选择记录时才用这里显式配置的 reviewModel（写在 settings.json 里）。
+  reviewModel: '',
+  reviewFallbackModels: [],                          // 额外的候选模型（渠道挂了自动换下一个）
   reviewTimeoutMs: 180_000,
   memoryDir: '',                    // 记忆库存在哪里
   sessionsDir: '',                  // 会话日志从哪读
@@ -70,7 +74,7 @@ function mergeConfig(raw = {}) {
   // 一次性目录迁移：用默认新路径且旧目录还在、数据未搬过 → 整体 rename（settings.json 一起走）
   
   const local = loadLocalSettings(cfg.memoryDir)
-  for (const k of ['enabled', 'baseUrl', 'apiKeyFile', 'apiKey', 'reviewModel', 'reviewTimeoutMs', 'memoryDir', 'sessionsDir', 'githubToken']) {
+  for (const k of ['enabled', 'baseUrl', 'apiKeyFile', 'apiKey', 'reviewModel', 'reviewFallbackModels', 'reviewTimeoutMs', 'memoryDir', 'sessionsDir', 'githubToken']) {
     if (local[k] !== undefined) cfg[k] = local[k]
   }
   // settings.json 覆盖后统一归一化（~ 展开 + 默认值兜底）
@@ -231,16 +235,23 @@ const api = {
     const name = String(b.name || '').trim()
     if (!name) return jsonErr(400, 'name required')
     const hint = String(b.hint || b.desc || '').trim()
-    const text = await llmChat(CURRENT, CURRENT.reviewModel, [{
-      role: 'user',
-      content: [
-        '你是知识库策展员。为下面这个领域写一段简洁的描述（100~200字），供 AI 检索时判断"任务是否属于此领域"。',
-        '要求：说明这个领域覆盖什么、典型任务/关键词、不覆盖什么（防误召回）。只输出描述正文，不要标题。',
-        `领域名称：${name}`,
-        hint ? `补充说明：${hint}` : '',
-      ].filter(Boolean).join('\n'),
-    }], Math.min(CURRENT.reviewTimeoutMs, 60_000))
-    return { ok: true, desc: text.trim().slice(0, 500) }
+    // 领域起草没有会话上下文可用（拿不到选择器记录），只能靠配置 + 兜底列表
+    const models = [CURRENT.reviewModel, ...(CURRENT.reviewFallbackModels || [])].filter(Boolean)
+    if (!models.length) return jsonErr(400, '没有可用模型：请在 settings.json 里配置 reviewModel 或 reviewFallbackModels')
+    try {
+      const { text } = await llmChatAny(CURRENT, models, [{
+        role: 'user',
+        content: [
+          '你是知识库策展员。为下面这个领域写一段简洁的描述（100~200字），供 AI 检索时判断"任务是否属于此领域"。',
+          '要求：说明这个领域覆盖什么、典型任务/关键词、不覆盖什么（防误召回）。只输出描述正文，不要标题。',
+          `领域名称：${name}`,
+          hint ? `补充说明：${hint}` : '',
+        ].filter(Boolean).join('\n'),
+      }], Math.min(CURRENT.reviewTimeoutMs, 60_000))
+      return { ok: true, desc: text.trim().slice(0, 2000) }
+    } catch (e) {
+      return jsonErr(502, describeFail(e))
+    }
   },
 
   // GET /api/memories?scope=domain&domain=<slug> | scope=global | scope=all&session=<sid>&archived=1
@@ -286,12 +297,20 @@ const api = {
       const j = reviewJobs.get(jobId)
       if (j && j.state === 'running') finishJob(jobId, { state: 'error', error: 'job timeout' })
     }, CURRENT.reviewTimeoutMs + 60_000).unref?.()
-    reviewSession(CURRENT, data, { domains: domainList() })
-      .then(({ drafts }) => {
+    // 候选模型顺序：会话模型选择器选的模型 > 配置的 reviewModel > 兜底列表
+    // 【取舍】选择器优先于配置：用户在 DSH 里选哪个模型就是"我这次想用哪个"，
+    // 配置只是没有选择记录时的退路；每个渠道都可能挂（401/402/429/5xx），
+    // 所以把候选全试一遍，谁通用谁上。
+    const models = [
+      data.sessionModel, data.contextModel,
+      CURRENT.reviewModel, ...(CURRENT.reviewFallbackModels || []),
+    ].filter(Boolean)
+    reviewSession(CURRENT, data, { domains: domainList(), models })
+      .then(({ drafts, model: usedModel }) => {
         for (const d of drafts) store.addCandidate(CURRENT.memoryDir, session, { ...d, source: `review:${session}` })
-        finishJob(jobId, { state: 'done', drafts: drafts.length, error: '' })
+        finishJob(jobId, { state: 'done', drafts: drafts.length, error: '', model: usedModel || '' })
       })
-      .catch(e => finishJob(jobId, { state: 'error', error: String(e?.message || e).slice(0, 300) }))
+      .catch(e => finishJob(jobId, { state: 'error', error: describeFail(e).slice(0, 300) }))
     return { ok: true, job: jobId }
   },
 
