@@ -4,6 +4,7 @@
 
 ### Changed
 
+- **`memory_search` 的工具描述改写成"协议规范"**（[index.js](file:///c:/Users/lmxzsa/.dsh/local-plugins/dsh-memory-book/index.js) `TOOL.description`，110 → 359 字符）：原文只说"这是什么"，没给模型判据——而模型面对一屏工具时正是靠 description 决定调不调。新增三段：【何时该调】三条具体触发条件（历史经验指代 / 落在领域地图范围内 / 用户报错或要方案或要评判对错）、【何时不必调】与记忆库无关的通用问答、【纪律】最多 2 次、命中直接用并说明参考了哪条、未命中如实说且不换词重查。对齐 billion-context 把 `WHEN_NOT_TO_COMPRESS` 写进提示词的做法——约束过度行动和欠行动同样重要
 - **整理记忆不再有内置默认模型，模型由用户在 DSH 模型选择器里选的那个决定**。旧默认 `reviewModel: 'gpt-4o-mini'` 在 DSH 网关目录里根本不存在，新用户第一次整理必然失败；`settings.json` 里写的 `qodercn/q37fmodel` 也只是 qoder 的公共路由，不是本机账号（实测 502 `pricingUrl` 报错）。现在候选链按顺序取：会话日志 `model/selection` 事件里的选择器模型 → 该会话实际用的模型（`request/context`）→ `settings.json` 的 `reviewModel` → `reviewFallbackModels`。`lib/session-log.js` 的 `parseSession` 新增 `sessionModel`/`contextModel` 两个字段
 - **候选模型逐个试，成功即止**（`lib/llm.js` 新增 `chatAny`）：渠道故障面很广（401 key 失效 / 402 余额不足 / 403 账号受限 / 429 限流 / 5xx 上游挂），但都是**某个渠道**的问题，换一个渠道照样能用。`reviewTimeoutMs` 改为**总预算**，按剩余候选数动态分配（单模型挂死不能吃掉全部预算，但也不能切得太碎——实测一次完整整理要 20~70s）
 - **报错翻成人话**（`lib/llm.js` 新增 `describeFail`）：原来直接把上游 JSON 甩到 toast（`HTTP 502: {"error":{"message":"coder: ...pricingUrl..."}}`），现在按状态码给出中文说明；全失败时列出每个候选各自的原因

@@ -13,6 +13,7 @@ import { distillQueries, discover } from '../lib/github.js'
 import { createRequestGate, admissionFacts } from '../lib/trust.js'
 import { toLosslessJson } from '../lib/json-util.js'
 import { chatAny, describeFail, Fail } from '../lib/llm.js'
+import { TOOL } from '../index.js'
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'dshmb-test-'))
 let pass = 0, fail = 0
@@ -35,6 +36,24 @@ function fakeCtx(connection) {
     get: () => connection,
   }
 }
+
+/* ---------------- 工具描述（触发判据） ---------------- */
+t('TOOL.description 含"何时该调/何时不必调/纪律"三段判据', () => {
+  const d = TOOL.description
+  assert.match(d, /【何时该调】/)
+  assert.match(d, /【何时不必调】/)
+  assert.match(d, /【纪律】/)
+  // 纪律必须写死上限，否则模型会反复换词重查
+  assert.match(d, /最多 2 次/)
+  // 必须点名三个 scope 用法
+  assert.match(d, /scope=domain/)
+  assert.match(d, /scope=all/)
+  assert.match(d, /scope=global/)
+})
+t('TOOL.description 说明未命中要如实说，不要重查', () => {
+  assert.match(TOOL.description, /未命中/)
+  assert.match(TOOL.description, /不要换词反复重查/)
+})
 
 /* ---------------- 领域注册表 ---------------- */
 t('addDomain: name 必填、desc 选填', () => {
